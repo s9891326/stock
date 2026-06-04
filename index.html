@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>專業級 60分K大戶主力監控系統</title>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 20px; background-color: #111116; color: #e1e1e6; }
+        .container { max-width: 1300px; margin: 0 auto; background: #181824; padding: 20px; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.5); }
+        h1 { color: #ffffff; text-align: center; margin-bottom: 5px; font-size: 24px; }
+        .subtitle { text-align: center; color: #8a8a9e; margin-bottom: 15px; font-size: 13px; }
+        #chart-container { width: 100%; height: 650px; } /* 稍微拉高高度給 dataZoom 留空間 */
+        #error-msg { color: #ff4d4d; text-align: center; font-weight: bold; margin-top: 20px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1 id="title">個股 60分K 走勢圖</h1>
+    <div id="subtitle" class="subtitle">讀取數據中...</div>
+    <div id="error-msg"></div>
+    <div id="chart-container"></div>
+</div>
+
+<script>
+    const urlParams = new URLSearchParams(window.location.search);
+    const stockCode = urlParams.get('code') || '2408';
+
+    document.getElementById('title').innerText = `個股 60分K 技術走勢監控 - ${stockCode}`;
+
+    // 動態異步抓取後端生成的 JSON 檔案
+    fetch(`./data/${stockCode}.json`)
+        .then(response => {
+            if (!response.ok) throw new Error('尚未生成該個股之 60分K 歷史數據。');
+            return response.json();
+        })
+        .then(data => {
+            document.getElementById('subtitle').innerText = `監控視窗已同步連動 | 下窗呈現每小時獨立大戶買賣力淨額`;
+            renderProfessionalChart(data);
+        })
+        .catch(err => {
+            document.getElementById('error-msg').innerText = `錯誤: ${err.message}`;
+        });
+
+    function renderProfessionalChart(data) {
+        const chartDom = document.getElementById('chart-container');
+        const myChart = echarts.init(chartDom);
+
+        // 格式化 K 線資料 (對應傳進來的 data 物件)
+        const candlestickData = data.timeline.map((_, i) => [
+            data.open[i],
+            data.close[i],
+            data.low[i],
+            data.high[i]
+        ]);
+
+        // 依據正負值，動態指定柱狀圖顏色（正數紅、負數綠）
+        const barData = data.force.map(val => {
+            return {
+                value: val,
+                itemStyle: {
+                    color: val >= 0 ? '#eb4d4b' : '#2ecc71',
+                    borderColor: val >= 0 ? '#eb4d4b' : '#2ecc71'
+                }
+            };
+        });
+
+        const option = {
+            backgroundColor: '#181824',
+            tooltip: {
+                trigger: 'axis',
+                axisPointer: { type: 'cross', lineStyle: { color: '#888', width: 1, type: 'dashed' } },
+                backgroundColor: 'rgba(30, 30, 40, 0.9)',
+                borderColor: '#444',
+                textStyle: { color: '#fff' }
+            },
+            // 連動上下雙窗的滑鼠十字準心
+            axisPointer: {
+                link: [{ xAxisIndex: 'all' }]
+            },
+            legend: {
+                data: ['60分K線', '分時大戶買賣力 (張)'],
+                textStyle: { color: '#ccc' },
+                bottom: 5
+            },
+            // 切割畫布：建立上下兩個 Grid 視窗
+            grid: [
+                {
+                    left: '5%',
+                    right: '5%',
+                    height: '46%', // 上方K線圖高度
+                    top: '8%'
+                },
+                {
+                    left: '5%',
+                    right: '5%',
+                    top: '62%',
+                    height: '20%', // 下方大戶主力直方圖高度
+                    bottom: '18%'  // 底部留足空間給 X 軸與滑動條
+                }
+            ],
+            // 🚀【修正】：補齊雙 X 軸設定，並全面修正為動態 data.timeline 變數
+            xAxis: [
+                {
+                    type: 'category',
+                    data: data.timeline, // 修正為 data
+                    gridIndex: 0,
+                    scale: true,
+                    boundaryGap: true,
+                    axisLine: { lineStyle: { color: '#3a3a42' } },
+                    axisLabel: { show: false }, // 上方 K 線圖隱藏 X 軸文字，避免重疊
+                    axisTick: { show: false }
+                },
+                {
+                    type: 'category',
+                    data: data.timeline, // 修正為 data
+                    gridIndex: 1,
+                    scale: true,
+                    boundaryGap: true,
+                    axisLine: { lineStyle: { color: '#3a3a42' } },
+                    // 🚀【功能實作】：讓下窗 X 軸僅顯示當天 09:00 的日期標籤
+                    axisLabel: {
+                        show: true,
+                        interval: 0, // 強制跑遍所有的資料點進行檢查
+                        formatter: function (value) {
+                            // 判斷時間字串是否包含 '09:00'
+                            if (value && value.includes('09:00')) {
+                                return value.split(' ')[0]; // 擷取前方日期部分 (如 "06/02")
+                            } else {
+                                return ''; // 其餘小時（10:00, 11:00 等）回傳空字串隱藏
+                            }
+                        },
+                        textStyle: {
+                            color: '#888888',
+                            fontSize: 11
+                        }
+                    },
+                    // 🚀 連同小刻度線也只在 09:00 的位置浮現
+                    axisTick: {
+                        show: true,
+                        interval: function (index, value) {
+                            return value.includes('09:00');
+                        },
+                        lineStyle: { color: '#4a4a55' }
+                    }
+                }
+            ],
+            yAxis: [
+                {
+                    type: 'value',
+                    scale: true,
+                    gridIndex: 0,
+                    name: '股價 (元)',
+                    nameTextStyle: { color: '#aaa' },
+                    axisLabel: { color: '#aaa' },
+                    splitLine: { lineStyle: { color: '#222' } },
+                    splitArea: { show: true, areaStyle: { color: ['#1c1c28', '#181824'] } }
+                },
+                {
+                    type: 'value',
+                    gridIndex: 1,
+                    name: '大戶主力 (張)',
+                    nameTextStyle: { color: '#aaa' },
+                    axisLabel: {
+                        color: '#aaa',
+                        formatter: function(val) {
+                            // 自動將千張以上轉換為 K 顯示 (例如 20000 -> 20K)
+                            if (Math.abs(val) >= 1000) {
+                                return (val / 1000) + 'K';
+                            }
+                            return val;
+                        }
+                    },
+                    splitLine: { lineStyle: { color: '#222' } }
+                }
+            ],
+            // 🚀【功能實作】：重新解鎖並啟用 dataZoom 滑動條，並精準下移避免擁擠
+            // dataZoom: [
+            //     {
+            //         type: 'slider',
+            //         xAxisIndex: [0, 1], // 同步控制上下雙窗的水平縮放
+            //         bottom: 32,         // 調整至極度靠底，釋放中央圖表空間
+            //         height: 16,         // 維持纖細美觀的 16px 高度
+            //         borderColor: '#2d2d35',
+            //         fillerColor: 'rgba(100, 110, 130, 0.15)',
+            //         textStyle: { color: '#888' }
+            //     }
+            // ],
+            series: [
+                {
+                    name: '60分K線',
+                    type: 'candlestick',
+                    xAxisIndex: 0,
+                    yAxisIndex: 0,
+                    data: candlestickData,
+                    itemStyle: {
+                        color: '#eb4d4b',   // 陽線紅
+                        color0: '#2ecc71',  // 陰線綠
+                        borderColor: '#eb4d4b',
+                        borderColor0: '#2ecc71'
+                    }
+                },
+                {
+                    name: '分時大戶買賣力 (張)',
+                    type: 'bar',
+                    xAxisIndex: 1,
+                    yAxisIndex: 1,
+                    data: barData // 套用上方依正負號過濾出顏色的動態數據
+                }
+            ]
+        };
+
+        myChart.setOption(option);
+        window.addEventListener('resize', myChart.resize);
+    }
+</script>
+</body>
+</html>
