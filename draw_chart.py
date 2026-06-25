@@ -24,7 +24,7 @@ def fetch_daily_ma(api, contract):
     """獲取日K級別數據並計算 5MA, 10MA"""
     print(f"  └ 正在獲取 {contract.code} 日線級別均線...")
     end_date = datetime.date.today().strftime("%Y-%m-%d")
-    start_date = (datetime.date.today() - datetime.timedelta(days=40)).strftime(
+    start_date = (datetime.date.today() - datetime.timedelta(days=20)).strftime(
         "%Y-%m-%d"
     )
 
@@ -35,7 +35,7 @@ def fetch_daily_ma(api, contract):
     df_daily = pd.DataFrame({**kbars})
 
     if df_daily.empty:
-        print(f"  ⚠️ {contract.code} 沒抓到歷史日線資料")
+        print(f"  [警告] {contract.code} 沒抓到歷史日線資料")
         return pd.DataFrame()
 
     df_daily["date"] = pd.to_datetime(df_daily["ts"])
@@ -52,7 +52,7 @@ def fetch_daily_ma(api, contract):
     return df_daily
 
 
-def draw_stock_dashboard(code, daily_df, hourly_cache):
+def draw_stock_dashboard(code, name, daily_df, hourly_cache):
     times = hourly_cache["timeline"]
     opens = hourly_cache["open"]
     highs = hourly_cache["high"]
@@ -70,8 +70,9 @@ def draw_stock_dashboard(code, daily_df, hourly_cache):
         sharex=False,
         gridspec_kw={"height_ratios": [1.2, 1.5, 0.8]},
     )
+    displayName = f"{code} {name}" if name else code
     fig.suptitle(
-        f"📈 {code} 持股監控面板 (日MA + 60分K + XQ標準分時大戶力道)",
+        f"📈 {displayName} 持股監控面板 (日MA + 60分K + XQ標準分時大戶力道)",
         fontsize=16,
         fontweight="bold",
     )
@@ -143,7 +144,7 @@ def draw_stock_dashboard(code, daily_df, hourly_cache):
     os.makedirs("charts", exist_ok=True)
     plt.savefig(f"charts/{code}_dashboard.png", dpi=150)
     plt.close()
-    print(f"  └ 📊 圖表已生成: charts/{code}_dashboard.png")
+    print(f"  └ [圖表已生成]: charts/{code}_dashboard.png")
 
 
 def main():
@@ -151,7 +152,7 @@ def main():
     print("正在登入永豐金證券...")
     api.login(api_key=API_KEY, secret_key=SECRET_KEY)
 
-    print("\n⏳ 正在分析持股並自動繪製複合圖表...")
+    print("\n[開始] 正在分析持股並自動繪製複合圖表...")
     for code in TARGET_STOCKS:
         try:
             # 區分 ETF 與 一般股票契約
@@ -160,14 +161,14 @@ def main():
             # 1. 抓取日線數據
             daily_df = fetch_daily_ma(api, contract)
             if daily_df.empty:
-                print(f"  ❌ {code} 缺少日線資料，跳過繪圖。")
+                print(f"  [跳過] {code} 缺少日線資料，跳過繪圖。")
                 continue
 
             # 2. 讀取大戶分時 JSON 快取
             json_path = f"data/{code}.json"
             if not os.path.exists(json_path):
                 print(
-                    f"  ❌ {code} 缺少快取資料檔，請確保 main.py 已經產生 data/{code}.json"
+                    f"  [錯誤] {code} 缺少快取資料檔，請確保 main.py 已經產生 data/{code}.json"
                 )
                 continue
 
@@ -175,12 +176,13 @@ def main():
                 hourly_cache = json.load(f)
 
             # 3. 畫圖
-            draw_stock_dashboard(code, daily_df, hourly_cache)
+            name = getattr(contract, "name", "")
+            draw_stock_dashboard(code, name, daily_df, hourly_cache)
         except Exception as e:
-            print(f"  ❌ {code} 繪圖失敗: {e}")
+            print(f"  [失敗] {code} 繪圖失敗: {e}")
 
     api.logout()
-    print("\n🎉 完成！請至 'charts/' 資料夾查看 10 檔持股的專屬監控圖檔！")
+    print("\n[完成] 請至 'charts/' 資料夾查看 10 檔持股的專屬監控圖檔！")
 
 
 if __name__ == "__main__":

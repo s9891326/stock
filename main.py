@@ -189,6 +189,7 @@ def run_history_wash(api):
 
             # 載入全局快取
             charts_cache[code] = {
+                "name": getattr(contract, "name", ""),
                 "timeline": df_60m["time_str"].tolist(),
                 "open": df_60m["open"].tolist(),
                 "high": df_60m["high"].tolist(),

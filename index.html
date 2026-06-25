@@ -5,48 +5,488 @@
     <title>專業級 60分K大戶主力監控系統</title>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
     <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 20px; background-color: #111116; color: #e1e1e6; }
-        .container { max-width: 1300px; margin: 0 auto; background: #181824; padding: 20px; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.5); }
-        h1 { color: #ffffff; text-align: center; margin-bottom: 5px; font-size: 24px; }
-        .subtitle { text-align: center; color: #8a8a9e; margin-bottom: 15px; font-size: 13px; }
-        #chart-container { width: 100%; height: 650px; } /* 稍微拉高高度給 dataZoom 留空間 */
-        #error-msg { color: #ff4d4d; text-align: center; font-weight: bold; margin-top: 20px; }
+        @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap');
+        
+        * {
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Outfit', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: #0b0b0f;
+            color: #e1e1e6;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .app-layout {
+            display: flex;
+            flex: 1;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        /* Sidebar Styling */
+        .sidebar {
+            width: 320px;
+            background-color: #12121a;
+            border-right: 1px solid #1f1f2e;
+            display: flex;
+            flex-direction: column;
+            flex-shrink: 0;
+            height: 100%;
+        }
+        
+        .sidebar-header {
+            padding: 24px 20px 16px 20px;
+            border-bottom: 1px solid #1f1f2e;
+        }
+        
+        .sidebar-title {
+            font-size: 16px;
+            font-weight: 600;
+            color: #ffffff;
+            margin: 0 0 16px 0;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .sidebar-title::before {
+            content: '';
+            display: inline-block;
+            width: 4px;
+            height: 16px;
+            background: #3b82f6;
+            border-radius: 2px;
+        }
+        
+        .search-container {
+            position: relative;
+        }
+        
+        .search-input {
+            width: 100%;
+            padding: 10px 14px;
+            background: #1c1c28;
+            border: 1px solid #2d2d3d;
+            border-radius: 8px;
+            color: #ffffff;
+            font-size: 13px;
+            outline: none;
+            transition: all 0.3s ease;
+        }
+        
+        .search-input:focus {
+            border-color: #3b82f6;
+            box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+        }
+        
+        .stock-list {
+            flex: 1;
+            overflow-y: auto;
+            padding: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        
+        .stock-list::-webkit-scrollbar {
+            width: 6px;
+        }
+        .stock-list::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        .stock-list::-webkit-scrollbar-thumb {
+            background: #252538;
+            border-radius: 3px;
+        }
+        .stock-list::-webkit-scrollbar-thumb:hover {
+            background: #35354f;
+        }
+
+        .stock-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 12px 16px;
+            background: #181824;
+            border: 1px solid #1f1f2e;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            user-select: none;
+        }
+        
+        .stock-item:hover {
+            background: #1e1e2d;
+            border-color: #2d2d3d;
+            transform: translateY(-1px);
+        }
+        
+        .stock-item.active {
+            background: linear-gradient(135deg, rgba(59, 130, 246, 0.12) 0%, rgba(37, 99, 235, 0.04) 100%);
+            border-color: #3b82f6;
+            box-shadow: 0 4px 12px rgba(59, 130, 246, 0.08);
+        }
+        
+        .stock-info {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        
+        .stock-code {
+            font-size: 14px;
+            font-weight: 700;
+            color: #ffffff;
+            letter-spacing: 0.5px;
+        }
+        
+        .stock-name {
+            font-size: 12px;
+            color: #8a8a9e;
+        }
+        
+        .stock-badge {
+            font-size: 10px;
+            font-weight: 600;
+            padding: 2px 6px;
+            border-radius: 4px;
+            background: #252538;
+            color: #a1a1b5;
+            transition: all 0.2s ease;
+        }
+        
+        .stock-item.active .stock-badge {
+            background: #3b82f6;
+            color: #ffffff;
+        }
+
+        /* Main Content Styling */
+        .main-content {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            overflow-y: auto;
+            background-color: #0b0b0f;
+            padding: 24px;
+        }
+        
+        .container {
+            width: 100%;
+            max-width: 1400px;
+            margin: 0 auto;
+            background: #12121a;
+            padding: 24px;
+            border-radius: 12px;
+            border: 1px solid #1f1f2e;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-height: 0; /* 容許 flex 子元素收縮 */
+        }
+        
+        .header-section {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+            border-bottom: 1px solid #1f1f2e;
+            padding-bottom: 16px;
+            flex-shrink: 0;
+        }
+
+        .title-area {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        
+        h1 {
+            color: #ffffff;
+            margin: 0;
+            font-size: 22px;
+            font-weight: 600;
+        }
+        
+        .subtitle {
+            color: #8a8a9e;
+            font-size: 13px;
+            margin: 0;
+        }
+        
+        .status-badge {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 12px;
+            color: #10b981;
+            background: rgba(16, 185, 129, 0.08);
+            padding: 6px 14px;
+            border-radius: 20px;
+            border: 1px solid rgba(16, 185, 129, 0.2);
+            font-weight: 500;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            background-color: #10b981;
+            border-radius: 50%;
+            box-shadow: 0 0 8px #10b981;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+            70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
+            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+        }
+
+        #chart-container {
+            width: 100%;
+            flex: 1;
+            min-height: 500px;
+        }
+        
+        #error-msg {
+            color: #ef4444;
+            background: rgba(239, 68, 68, 0.08);
+            border: 1px solid rgba(239, 68, 68, 0.2);
+            padding: 14px 16px;
+            border-radius: 8px;
+            text-align: center;
+            font-weight: 500;
+            margin-top: 16px;
+            display: none;
+        }
+
+        /* Responsive design */
+        @media (max-width: 1024px) {
+            body {
+                overflow-y: auto;
+                height: auto;
+            }
+            .app-layout {
+                flex-direction: column;
+                height: auto;
+                overflow: visible;
+            }
+            .sidebar {
+                width: 100%;
+                height: auto;
+                border-right: none;
+                border-bottom: 1px solid #1f1f2e;
+            }
+            .stock-list {
+                flex-direction: row;
+                overflow-x: auto;
+                overflow-y: hidden;
+                white-space: nowrap;
+                height: auto;
+                padding: 12px 20px;
+                gap: 10px;
+            }
+            .stock-item {
+                flex-shrink: 0;
+                padding: 10px 16px;
+                margin-bottom: 0;
+            }
+            .main-content {
+                padding: 16px;
+                overflow: visible;
+                height: auto;
+            }
+            .container {
+                min-height: 700px;
+            }
+        }
     </style>
 </head>
 <body>
 
-<div class="container">
-    <h1 id="title">個股 60分K 走勢圖</h1>
-    <div id="subtitle" class="subtitle">讀取數據中...</div>
-    <div id="error-msg"></div>
-    <div id="chart-container"></div>
+<div class="app-layout">
+    <!-- Left Sidebar for Stock Navigation -->
+    <div class="sidebar">
+        <div class="sidebar-header">
+            <h2 class="sidebar-title">監控自選股</h2>
+            <div class="search-container">
+                <input type="text" id="stock-search" class="search-input" placeholder="搜尋代號或名稱...">
+            </div>
+        </div>
+        <div class="stock-list" id="stock-list">
+            <!-- Stock items will be dynamically generated here -->
+        </div>
+    </div>
+    
+    <!-- Main Content Area -->
+    <div class="main-content">
+        <div class="container">
+            <div class="header-section">
+                <div class="title-area">
+                    <h1 id="title">個股 60分K 技術走勢監控</h1>
+                    <div id="subtitle" class="subtitle">讀取數據中...</div>
+                </div>
+                <div class="status-badge">
+                    <span class="status-dot"></span>
+                    <span>即時連動中</span>
+                </div>
+            </div>
+            <div id="chart-container"></div>
+            <div id="error-msg"></div>
+        </div>
+    </div>
 </div>
 
 <script>
-    const urlParams = new URLSearchParams(window.location.search);
-    const stockCode = urlParams.get('code') || '2408';
+    const STOCK_NAMES = {
+        '1785': '光洋科',
+        '2330': '台積電',
+        '2337': '旺宏',
+        '2344': '華邦電',
+        '2408': '南亞科',
+        '3017': '奇鋐',
+        '3149': '正達',
+        '3189': '景碩',
+        '3661': '世芯-KY',
+        '00981A': '00981A',
+        '00988A': '00988A',
+        '00947': '00947'
+    };
 
-    document.getElementById('title').innerText = `個股 60分K 技術走勢監控 - ${stockCode}`;
+    let currentStockCode = '';
+    let myChart = null;
 
-    // 動態異步抓取後端生成的 JSON 檔案
-    fetch(`./data/${stockCode}.json`)
-        .then(response => {
-            if (!response.ok) throw new Error('尚未生成該個股之 60分K 歷史數據。');
-            return response.json();
-        })
-        .then(data => {
-            document.getElementById('subtitle').innerText = `監控視窗已同步連動 | 下窗呈現每小時獨立大戶買賣力淨額`;
-            renderProfessionalChart(data);
-        })
-        .catch(err => {
-            document.getElementById('error-msg').innerText = `錯誤: ${err.message}`;
+    // Build the interactive sidebar list of stocks
+    function buildStockList(filterText = '') {
+        const listContainer = document.getElementById('stock-list');
+        listContainer.innerHTML = '';
+        
+        const normalizedFilter = filterText.toLowerCase().trim();
+        
+        Object.entries(STOCK_NAMES).forEach(([code, name]) => {
+            // Filter checking
+            if (normalizedFilter && 
+                !code.toLowerCase().includes(normalizedFilter) && 
+                !name.toLowerCase().includes(normalizedFilter)) {
+                return;
+            }
+            
+            const item = document.createElement('div');
+            item.className = `stock-item ${code === currentStockCode ? 'active' : ''}`;
+            item.setAttribute('data-code', code);
+            item.innerHTML = `
+                <div class="stock-info">
+                    <span class="stock-code">${code}</span>
+                    <span class="stock-name">${name}</span>
+                </div>
+                <span class="stock-badge">60分K</span>
+            `;
+            
+            item.addEventListener('click', () => {
+                switchStock(code);
+            });
+            
+            listContainer.appendChild(item);
         });
+    }
 
+    // Switch active stock
+    function switchStock(code) {
+        if (currentStockCode === code) return;
+        currentStockCode = code;
+        
+        // 1. Update active styling in Sidebar
+        document.querySelectorAll('.stock-item').forEach(el => {
+            if (el.getAttribute('data-code') === code) {
+                el.classList.add('active');
+            } else {
+                el.classList.remove('active');
+            }
+        });
+        
+        // 2. Update browser history parameter (seamless, no reload)
+        const newUrl = `${window.location.pathname}?code=${code}`;
+        window.history.pushState({ code: code }, '', newUrl);
+        
+        // 3. Load the data
+        loadStockData(code);
+    }
+
+    // Load dynamic JSON file for a specific stock
+    function loadStockData(code) {
+        const errorEl = document.getElementById('error-msg');
+        const subtitleEl = document.getElementById('subtitle');
+        const titleEl = document.getElementById('title');
+        
+        errorEl.style.display = 'none';
+        errorEl.innerText = '';
+        subtitleEl.innerText = '讀取數據中...';
+        
+        const name = STOCK_NAMES[code] || '';
+        const displayName = name ? `${code} ${name}` : code;
+        titleEl.innerText = `個股 60分K 技術走勢監控 - ${displayName}`;
+        
+        fetch(`./data/${code}.json`)
+            .then(response => {
+                if (!response.ok) throw new Error('尚未生成該個股之 60分K 歷史數據。');
+                return response.json();
+            })
+            .then(data => {
+                const name = data.name || STOCK_NAMES[data.code] || '';
+                const displayName = name ? `${data.code} ${name}` : data.code;
+                titleEl.innerText = `個股 60分K 技術走勢監控 - ${displayName}`;
+                subtitleEl.innerText = `監控視窗已同步連動 | 下窗呈現每小時獨立大戶買賣力淨額`;
+                renderProfessionalChart(data);
+            })
+            .catch(err => {
+                errorEl.innerText = `錯誤: ${err.message}`;
+                errorEl.style.display = 'block';
+                subtitleEl.innerText = '讀取失敗';
+            });
+    }
+
+    // Listen to browser Back/Forward navigation buttons
+    window.addEventListener('popstate', (event) => {
+        const code = (event.state && event.state.code) || new URLSearchParams(window.location.search).get('code') || '2408';
+        if (code !== currentStockCode) {
+            currentStockCode = code;
+            document.querySelectorAll('.stock-item').forEach(el => {
+                if (el.getAttribute('data-code') === code) {
+                    el.classList.add('active');
+                } else {
+                    el.classList.remove('active');
+                }
+            });
+            loadStockData(code);
+        }
+    });
+
+    // Handle search input events
+    document.getElementById('stock-search').addEventListener('input', (e) => {
+        buildStockList(e.target.value);
+    });
+
+    // Render the echarts chart
     function renderProfessionalChart(data) {
         const chartDom = document.getElementById('chart-container');
-        const myChart = echarts.init(chartDom);
+        
+        // Single instance management to avoid memory leak and console warnings
+        if (!myChart) {
+            myChart = echarts.init(chartDom);
+            window.addEventListener('resize', () => {
+                myChart && myChart.resize();
+            });
+        }
 
-        // 格式化 K 線資料 (對應傳進來的 data 物件)
+        // Format Candlestick K-line data
         const candlestickData = data.timeline.map((_, i) => [
             data.open[i],
             data.close[i],
@@ -54,7 +494,7 @@
             data.high[i]
         ]);
 
-        // 依據正負值，動態指定柱狀圖顏色（正數紅、負數綠）
+        // Dynamically style bar charts (Red for positive, Green for negative)
         const barData = data.force.map(val => {
             return {
                 value: val,
@@ -66,7 +506,7 @@
         });
 
         const option = {
-            backgroundColor: '#181824',
+            backgroundColor: '#12121a',
             tooltip: {
                 trigger: 'axis',
                 axisPointer: { type: 'cross', lineStyle: { color: '#888', width: 1, type: 'dashed' } },
@@ -74,7 +514,7 @@
                 borderColor: '#444',
                 textStyle: { color: '#fff' }
             },
-            // 連動上下雙窗的滑鼠十字準心
+            // Link crosshair for both grids
             axisPointer: {
                 link: [{ xAxisIndex: 'all' }]
             },
@@ -83,51 +523,49 @@
                 textStyle: { color: '#ccc' },
                 bottom: 5
             },
-            // 切割畫布：建立上下兩個 Grid 視窗
+            // Grid layout: split into top (K-line) and bottom (force bars)
             grid: [
                 {
                     left: '5%',
                     right: '5%',
-                    height: '46%', // 上方K線圖高度
+                    height: '46%',
                     top: '8%'
                 },
                 {
                     left: '5%',
                     right: '5%',
                     top: '62%',
-                    height: '20%', // 下方大戶主力直方圖高度
-                    bottom: '18%'  // 底部留足空間給 X 軸與滑動條
+                    height: '20%',
+                    bottom: '18%'
                 }
             ],
-            // 🚀【修正】：補齊雙 X 軸設定，並全面修正為動態 data.timeline 變數
             xAxis: [
                 {
                     type: 'category',
-                    data: data.timeline, // 修正為 data
+                    data: data.timeline,
                     gridIndex: 0,
                     scale: true,
                     boundaryGap: true,
                     axisLine: { lineStyle: { color: '#3a3a42' } },
-                    axisLabel: { show: false }, // 上方 K 線圖隱藏 X 軸文字，避免重疊
+                    axisLabel: { show: false },
                     axisTick: { show: false }
                 },
                 {
                     type: 'category',
-                    data: data.timeline, // 修正為 data
+                    data: data.timeline,
                     gridIndex: 1,
                     scale: true,
                     boundaryGap: true,
                     axisLine: { lineStyle: { color: '#3a3a42' } },
-                    // 🚀【功能實作】：讓下窗 X 軸僅顯示當天 09:00 的日期標籤
+                    // Formatter to only display date labels on 09:00 occurrences
                     axisLabel: {
                         show: true,
-                        interval: 0, // 強制跑遍所有的資料點進行檢查
+                        interval: 0,
                         formatter: function (value) {
-                            // 判斷時間字串是否包含 '09:00'
                             if (value && value.includes('09:00')) {
-                                return value.split(' ')[0]; // 擷取前方日期部分 (如 "06/02")
+                                return value.split(' ')[0];
                             } else {
-                                return ''; // 其餘小時（10:00, 11:00 等）回傳空字串隱藏
+                                return '';
                             }
                         },
                         textStyle: {
@@ -135,7 +573,6 @@
                             fontSize: 11
                         }
                     },
-                    // 🚀 連同小刻度線也只在 09:00 的位置浮現
                     axisTick: {
                         show: true,
                         interval: function (index, value) {
@@ -154,7 +591,7 @@
                     nameTextStyle: { color: '#aaa' },
                     axisLabel: { color: '#aaa' },
                     splitLine: { lineStyle: { color: '#222' } },
-                    splitArea: { show: true, areaStyle: { color: ['#1c1c28', '#181824'] } }
+                    splitArea: { show: true, areaStyle: { color: ['#14141e', '#12121a'] } }
                 },
                 {
                     type: 'value',
@@ -164,7 +601,6 @@
                     axisLabel: {
                         color: '#aaa',
                         formatter: function(val) {
-                            // 自動將千張以上轉換為 K 顯示 (例如 20000 -> 20K)
                             if (Math.abs(val) >= 1000) {
                                 return (val / 1000) + 'K';
                             }
@@ -174,18 +610,6 @@
                     splitLine: { lineStyle: { color: '#222' } }
                 }
             ],
-            // 🚀【功能實作】：重新解鎖並啟用 dataZoom 滑動條，並精準下移避免擁擠
-            // dataZoom: [
-            //     {
-            //         type: 'slider',
-            //         xAxisIndex: [0, 1], // 同步控制上下雙窗的水平縮放
-            //         bottom: 32,         // 調整至極度靠底，釋放中央圖表空間
-            //         height: 16,         // 維持纖細美觀的 16px 高度
-            //         borderColor: '#2d2d35',
-            //         fillerColor: 'rgba(100, 110, 130, 0.15)',
-            //         textStyle: { color: '#888' }
-            //     }
-            // ],
             series: [
                 {
                     name: '60分K線',
@@ -194,8 +618,8 @@
                     yAxisIndex: 0,
                     data: candlestickData,
                     itemStyle: {
-                        color: '#eb4d4b',   // 陽線紅
-                        color0: '#2ecc71',  // 陰線綠
+                        color: '#eb4d4b',
+                        color0: '#2ecc71',
                         borderColor: '#eb4d4b',
                         borderColor0: '#2ecc71'
                     }
@@ -205,14 +629,26 @@
                     type: 'bar',
                     xAxisIndex: 1,
                     yAxisIndex: 1,
-                    data: barData // 套用上方依正負號過濾出顏色的動態數據
+                    data: barData
                 }
             ]
         };
 
-        myChart.setOption(option);
-        window.addEventListener('resize', myChart.resize);
+        // Redraw chart replacing existing configuration elements cleanly
+        myChart.setOption(option, true);
     }
+
+    // Initialize application loading
+    const urlParams = new URLSearchParams(window.location.search);
+    const initialStockCode = urlParams.get('code') || '2408';
+    currentStockCode = initialStockCode;
+    
+    // Replace state in history for the initial load to track it properly
+    window.history.replaceState({ code: initialStockCode }, '', window.location.href);
+    
+    // Render stock sidebar and load initial stock's dataset
+    buildStockList();
+    loadStockData(initialStockCode);
 </script>
 </body>
 </html>

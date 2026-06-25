@@ -47,7 +47,7 @@ def main():
     start_date = end_date - datetime.timedelta(days=LOOKBACK_DAYS)
 
     for code in TARGET_STOCKS:
-        print(f"🚀 開始動態精煉 {code} 的高純度大戶籌碼數據...")
+        print(f"[開始] 開始動態精煉 {code} 的高純度大戶籌碼數據...")
         try:
             contract = api.Contracts.Stocks[code]
             all_day_dfs = []
@@ -148,7 +148,7 @@ def main():
                     print(f"跳過 {date_str} 異常交易日: {e}")
 
             if not all_day_dfs:
-                print(f"⚠️ {code} 追蹤時段內無有效 Tick 明細。")
+                print(f"[提示] {code} 追蹤時段內無有效 Tick 明細。")
                 continue
 
             # 合併多日明細 (不使用 duplicated 盲目去重，確保同秒多單得以 Resample 正確解析)
@@ -175,6 +175,7 @@ def main():
             # 標準化輸出 ECharts JSON 格式
             result = {
                 "code": code,
+                "name": getattr(contract, "name", ""),
                 "timeline": df_60m["time_str"].tolist(),
                 "open": df_60m["open"].tolist(),
                 "high": df_60m["high"].tolist(),
@@ -186,11 +187,11 @@ def main():
             with open(f"data/{code}.json", "w", encoding="utf-8") as f:
                 json.dump(result, f, ensure_ascii=False)
             print(
-                f"✅ {code} 清洗完成！收盤干擾已剔除，高價股防漏水機制成功對齊 XQ 籌碼指標。"
+                f"[成功] {code} 清洗完成！收盤干擾已剔除，高價股防漏水機制成功對齊 XQ 籌碼指標。"
             )
 
         except Exception as e:
-            print(f"❌ {code} 洗鍊模組崩潰: {e}")
+            print(f"[失敗] {code} 洗鍊模組崩潰: {e}")
 
     api.logout()
 
