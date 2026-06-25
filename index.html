@@ -2,19 +2,19 @@
 <html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
-    <title>專業級 60分K大戶主力監控系統</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>持股 K 線與大戶力道監控</title>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap');
-        
+
         * {
             box-sizing: border-box;
         }
-        
+
         body {
-            font-family: 'Outfit', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            font-family: 'Outfit', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft JhengHei", Arial, sans-serif;
             margin: 0;
-            padding: 0;
             background-color: #0b0b0f;
             color: #e1e1e6;
             height: 100vh;
@@ -30,7 +30,6 @@
             overflow: hidden;
         }
 
-        /* Sidebar Styling */
         .sidebar {
             width: 320px;
             background-color: #12121a;
@@ -40,17 +39,17 @@
             flex-shrink: 0;
             height: 100%;
         }
-        
+
         .sidebar-header {
-            padding: 24px 20px 16px 20px;
+            padding: 24px 20px 16px;
             border-bottom: 1px solid #1f1f2e;
         }
-        
+
         .sidebar-title {
             font-size: 16px;
             font-weight: 600;
-            color: #ffffff;
-            margin: 0 0 16px 0;
+            color: #fff;
+            margin: 0 0 16px;
             display: flex;
             align-items: center;
             gap: 8px;
@@ -64,28 +63,24 @@
             background: #3b82f6;
             border-radius: 2px;
         }
-        
-        .search-container {
-            position: relative;
-        }
-        
+
         .search-input {
             width: 100%;
             padding: 10px 14px;
             background: #1c1c28;
             border: 1px solid #2d2d3d;
             border-radius: 8px;
-            color: #ffffff;
+            color: #fff;
             font-size: 13px;
             outline: none;
-            transition: all 0.3s ease;
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
         }
-        
+
         .search-input:focus {
             border-color: #3b82f6;
             box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
         }
-        
+
         .stock-list {
             flex: 1;
             overflow-y: auto;
@@ -94,80 +89,83 @@
             flex-direction: column;
             gap: 8px;
         }
-        
+
         .stock-list::-webkit-scrollbar {
             width: 6px;
         }
+
         .stock-list::-webkit-scrollbar-track {
             background: transparent;
         }
+
         .stock-list::-webkit-scrollbar-thumb {
             background: #252538;
             border-radius: 3px;
-        }
-        .stock-list::-webkit-scrollbar-thumb:hover {
-            background: #35354f;
         }
 
         .stock-item {
             display: flex;
             justify-content: space-between;
             align-items: center;
+            min-height: 64px;
             padding: 12px 16px;
             background: #181824;
             border: 1px solid #1f1f2e;
             border-radius: 8px;
             cursor: pointer;
-            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
             user-select: none;
         }
-        
+
         .stock-item:hover {
             background: #1e1e2d;
             border-color: #2d2d3d;
             transform: translateY(-1px);
         }
-        
+
         .stock-item.active {
-            background: linear-gradient(135deg, rgba(59, 130, 246, 0.12) 0%, rgba(37, 99, 235, 0.04) 100%);
+            background: linear-gradient(135deg, rgba(59, 130, 246, 0.12), rgba(37, 99, 235, 0.04));
             border-color: #3b82f6;
             box-shadow: 0 4px 12px rgba(59, 130, 246, 0.08);
         }
-        
+
         .stock-info {
             display: flex;
             flex-direction: column;
             gap: 4px;
+            min-width: 0;
         }
-        
+
         .stock-code {
             font-size: 14px;
             font-weight: 700;
-            color: #ffffff;
-            letter-spacing: 0.5px;
+            color: #fff;
         }
-        
+
         .stock-name {
             font-size: 12px;
             color: #8a8a9e;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
         }
-        
+
         .stock-badge {
             font-size: 10px;
             font-weight: 600;
-            padding: 2px 6px;
+            min-width: 42px;
+            text-align: center;
+            padding: 3px 6px;
             border-radius: 4px;
             background: #252538;
             color: #a1a1b5;
-            transition: all 0.2s ease;
-        }
-        
-        .stock-item.active .stock-badge {
-            background: #3b82f6;
-            color: #ffffff;
         }
 
-        /* Main Content Styling */
+        .stock-item.active .stock-badge {
+            background: #3b82f6;
+            color: #fff;
+        }
+
         .main-content {
             flex: 1;
             display: flex;
@@ -177,26 +175,27 @@
             background-color: #0b0b0f;
             padding: 24px;
         }
-        
+
         .container {
             width: 100%;
             max-width: 1400px;
             margin: 0 auto;
             background: #12121a;
             padding: 24px;
-            border-radius: 12px;
+            border-radius: 8px;
             border: 1px solid #1f1f2e;
-            box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
             display: flex;
             flex-direction: column;
             flex: 1;
-            min-height: 0; /* 容許 flex 子元素收縮 */
+            min-height: 0;
         }
-        
+
         .header-section {
             display: flex;
             justify-content: space-between;
             align-items: center;
+            gap: 16px;
             margin-bottom: 20px;
             border-bottom: 1px solid #1f1f2e;
             padding-bottom: 16px;
@@ -207,21 +206,57 @@
             display: flex;
             flex-direction: column;
             gap: 4px;
+            min-width: 0;
         }
-        
+
         h1 {
-            color: #ffffff;
+            color: #fff;
             margin: 0;
             font-size: 22px;
             font-weight: 600;
         }
-        
+
         .subtitle {
             color: #8a8a9e;
             font-size: 13px;
             margin: 0;
         }
-        
+
+        .toolbar {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex-shrink: 0;
+        }
+
+        .timeframe-toggle {
+            display: inline-flex;
+            padding: 3px;
+            background: #1c1c28;
+            border: 1px solid #2d2d3d;
+            border-radius: 8px;
+            gap: 3px;
+        }
+
+        .timeframe-button {
+            border: 0;
+            min-width: 64px;
+            height: 30px;
+            padding: 0 12px;
+            border-radius: 6px;
+            background: transparent;
+            color: #a1a1b5;
+            font: inherit;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .timeframe-button.active {
+            color: #fff;
+            background: #3b82f6;
+        }
+
         .status-badge {
             display: flex;
             align-items: center;
@@ -233,6 +268,7 @@
             border-radius: 20px;
             border: 1px solid rgba(16, 185, 129, 0.2);
             font-weight: 500;
+            white-space: nowrap;
         }
 
         .status-dot {
@@ -255,7 +291,7 @@
             flex: 1;
             min-height: 500px;
         }
-        
+
         #error-msg {
             color: #ef4444;
             background: rgba(239, 68, 68, 0.08);
@@ -268,23 +304,25 @@
             display: none;
         }
 
-        /* Responsive design */
         @media (max-width: 1024px) {
             body {
                 overflow-y: auto;
                 height: auto;
             }
+
             .app-layout {
                 flex-direction: column;
                 height: auto;
                 overflow: visible;
             }
+
             .sidebar {
                 width: 100%;
                 height: auto;
                 border-right: none;
                 border-bottom: 1px solid #1f1f2e;
             }
+
             .stock-list {
                 flex-direction: row;
                 overflow-x: auto;
@@ -294,55 +332,66 @@
                 padding: 12px 20px;
                 gap: 10px;
             }
+
             .stock-item {
                 flex-shrink: 0;
-                padding: 10px 16px;
-                margin-bottom: 0;
+                width: 180px;
             }
+
             .main-content {
                 padding: 16px;
                 overflow: visible;
                 height: auto;
             }
+
             .container {
                 min-height: 700px;
+            }
+
+            .header-section {
+                align-items: flex-start;
+                flex-direction: column;
+            }
+
+            .toolbar {
+                width: 100%;
+                justify-content: space-between;
             }
         }
     </style>
 </head>
 <body>
-
 <div class="app-layout">
-    <!-- Left Sidebar for Stock Navigation -->
-    <div class="sidebar">
+    <aside class="sidebar">
         <div class="sidebar-header">
-            <h2 class="sidebar-title">監控自選股</h2>
-            <div class="search-container">
-                <input type="text" id="stock-search" class="search-input" placeholder="搜尋代號或名稱...">
-            </div>
+            <h2 class="sidebar-title">持股清單</h2>
+            <input type="text" id="stock-search" class="search-input" placeholder="搜尋代號或名稱...">
         </div>
-        <div class="stock-list" id="stock-list">
-            <!-- Stock items will be dynamically generated here -->
-        </div>
-    </div>
-    
-    <!-- Main Content Area -->
-    <div class="main-content">
-        <div class="container">
+        <div class="stock-list" id="stock-list"></div>
+    </aside>
+
+    <main class="main-content">
+        <section class="container">
             <div class="header-section">
                 <div class="title-area">
-                    <h1 id="title">個股 60分K 技術走勢監控</h1>
-                    <div id="subtitle" class="subtitle">讀取數據中...</div>
+                    <h1 id="title">持股 K 線監控</h1>
+                    <div id="subtitle" class="subtitle">載入資料中...</div>
                 </div>
-                <div class="status-badge">
-                    <span class="status-dot"></span>
-                    <span>即時連動中</span>
+                <div class="toolbar">
+                    <div class="timeframe-toggle" aria-label="切換 K 線週期">
+                        <button class="timeframe-button active" type="button" data-timeframe="60m">60分</button>
+                        <button class="timeframe-button" type="button" data-timeframe="1d">日K</button>
+                    </div>
+                    <div class="status-badge">
+                        <span class="status-dot"></span>
+                        <span>資料就緒</span>
+                    </div>
                 </div>
             </div>
             <div id="chart-container"></div>
             <div id="error-msg"></div>
-        </div>
-    </div>
+        </section>
+    </main>
 </div>
 
 <script>
@@ -356,29 +405,32 @@
         '3149': '正達',
         '3189': '景碩',
         '3661': '世芯-KY',
-        '00981A': '00981A',
-        '00988A': '00988A',
-        '00947': '00947'
+        '00981A': '主動統一台股增長',
+        '00988A': '主動群益台灣強棒',
+        '00947': '台新臺灣IC設計'
+    };
+
+    const TIMEFRAMES = {
+        '60m': { label: '60分K', badge: '60分', path: '60m' },
+        '1d': { label: '日K', badge: '日K', path: '1d' }
     };
 
     let currentStockCode = '';
+    let currentTimeframe = '60m';
     let myChart = null;
 
-    // Build the interactive sidebar list of stocks
     function buildStockList(filterText = '') {
         const listContainer = document.getElementById('stock-list');
         listContainer.innerHTML = '';
-        
         const normalizedFilter = filterText.toLowerCase().trim();
-        
+
         Object.entries(STOCK_NAMES).forEach(([code, name]) => {
-            // Filter checking
-            if (normalizedFilter && 
-                !code.toLowerCase().includes(normalizedFilter) && 
+            if (normalizedFilter &&
+                !code.toLowerCase().includes(normalizedFilter) &&
                 !name.toLowerCase().includes(normalizedFilter)) {
                 return;
             }
-            
+
             const item = document.createElement('div');
             item.className = `stock-item ${code === currentStockCode ? 'active' : ''}`;
             item.setAttribute('data-code', code);
@@ -387,98 +439,116 @@
                     <span class="stock-code">${code}</span>
                     <span class="stock-name">${name}</span>
                 </div>
-                <span class="stock-badge">60分K</span>
+                <span class="stock-badge">${TIMEFRAMES[currentTimeframe].badge}</span>
             `;
-            
-            item.addEventListener('click', () => {
-                switchStock(code);
-            });
-            
+
+            item.addEventListener('click', () => switchStock(code));
             listContainer.appendChild(item);
         });
     }
 
-    // Switch active stock
+    function updateTimeframeButtons() {
+        document.querySelectorAll('.timeframe-button').forEach((button) => {
+            button.classList.toggle('active', button.dataset.timeframe === currentTimeframe);
+        });
+        document.querySelectorAll('.stock-badge').forEach((badge) => {
+            badge.innerText = TIMEFRAMES[currentTimeframe].badge;
+        });
+    }
+
+    function updateUrl() {
+        const params = new URLSearchParams();
+        params.set('code', currentStockCode);
+        params.set('timeframe', currentTimeframe);
+        const newUrl = `${window.location.pathname}?${params.toString()}`;
+        window.history.pushState({ code: currentStockCode, timeframe: currentTimeframe }, '', newUrl);
+    }
+
     function switchStock(code) {
         if (currentStockCode === code) return;
         currentStockCode = code;
-        
-        // 1. Update active styling in Sidebar
-        document.querySelectorAll('.stock-item').forEach(el => {
-            if (el.getAttribute('data-code') === code) {
-                el.classList.add('active');
-            } else {
-                el.classList.remove('active');
-            }
+
+        document.querySelectorAll('.stock-item').forEach((el) => {
+            el.classList.toggle('active', el.getAttribute('data-code') === code);
         });
-        
-        // 2. Update browser history parameter (seamless, no reload)
-        const newUrl = `${window.location.pathname}?code=${code}`;
-        window.history.pushState({ code: code }, '', newUrl);
-        
-        // 3. Load the data
-        loadStockData(code);
+
+        updateUrl();
+        loadStockData();
     }
 
-    // Load dynamic JSON file for a specific stock
-    function loadStockData(code) {
+    function switchTimeframe(timeframe) {
+        if (!TIMEFRAMES[timeframe] || currentTimeframe === timeframe) return;
+        currentTimeframe = timeframe;
+        updateTimeframeButtons();
+        updateUrl();
+        loadStockData();
+    }
+
+    function getDataUrl(code, timeframe) {
+        return `./data/${TIMEFRAMES[timeframe].path}/${code}.json`;
+    }
+
+    function loadStockData() {
         const errorEl = document.getElementById('error-msg');
         const subtitleEl = document.getElementById('subtitle');
         const titleEl = document.getElementById('title');
-        
+        const timeframeLabel = TIMEFRAMES[currentTimeframe].label;
+        const stockName = STOCK_NAMES[currentStockCode] || '';
+        const displayName = stockName ? `${currentStockCode} ${stockName}` : currentStockCode;
+
         errorEl.style.display = 'none';
         errorEl.innerText = '';
-        subtitleEl.innerText = '讀取數據中...';
-        
-        const name = STOCK_NAMES[code] || '';
-        const displayName = name ? `${code} ${name}` : code;
-        titleEl.innerText = `個股 60分K 技術走勢監控 - ${displayName}`;
-        
-        fetch(`./data/${code}.json`)
-            .then(response => {
-                if (!response.ok) throw new Error('尚未生成該個股之 60分K 歷史數據。');
+        subtitleEl.innerText = '載入資料中...';
+        titleEl.innerText = `${displayName} ${timeframeLabel}`;
+
+        fetch(getDataUrl(currentStockCode, currentTimeframe))
+            .then((response) => {
+                if (!response.ok) {
+                    throw new Error(`找不到 ${displayName} 的 ${timeframeLabel} 資料，請先執行 gen_data.py 重新產生。`);
+                }
                 return response.json();
             })
-            .then(data => {
+            .then((data) => {
                 const name = data.name || STOCK_NAMES[data.code] || '';
-                const displayName = name ? `${data.code} ${name}` : data.code;
-                titleEl.innerText = `個股 60分K 技術走勢監控 - ${displayName}`;
-                subtitleEl.innerText = `監控視窗已同步連動 | 下窗呈現每小時獨立大戶買賣力淨額`;
-                renderProfessionalChart(data);
+                const finalDisplayName = name ? `${data.code} ${name}` : data.code;
+                const finalTimeframeLabel = data.timeframe_label || timeframeLabel;
+                titleEl.innerText = `${finalDisplayName} ${finalTimeframeLabel}`;
+                subtitleEl.innerText = `共 ${data.timeline.length} 根 K 線 | 大戶力道單位：張`;
+                renderProfessionalChart(data, finalTimeframeLabel);
             })
-            .catch(err => {
-                errorEl.innerText = `錯誤: ${err.message}`;
+            .catch((err) => {
+                errorEl.innerText = `載入失敗：${err.message}`;
                 errorEl.style.display = 'block';
-                subtitleEl.innerText = '讀取失敗';
+                subtitleEl.innerText = '資料載入失敗';
+                if (myChart) {
+                    myChart.clear();
+                }
             });
     }
 
-    // Listen to browser Back/Forward navigation buttons
     window.addEventListener('popstate', (event) => {
-        const code = (event.state && event.state.code) || new URLSearchParams(window.location.search).get('code') || '2408';
-        if (code !== currentStockCode) {
-            currentStockCode = code;
-            document.querySelectorAll('.stock-item').forEach(el => {
-                if (el.getAttribute('data-code') === code) {
-                    el.classList.add('active');
-                } else {
-                    el.classList.remove('active');
-                }
-            });
-            loadStockData(code);
+        const params = new URLSearchParams(window.location.search);
+        currentStockCode = (event.state && event.state.code) || params.get('code') || '2408';
+        currentTimeframe = (event.state && event.state.timeframe) || params.get('timeframe') || '60m';
+        if (!TIMEFRAMES[currentTimeframe]) {
+            currentTimeframe = '60m';
         }
+        buildStockList(document.getElementById('stock-search').value);
+        updateTimeframeButtons();
+        loadStockData();
     });
 
-    // Handle search input events
-    document.getElementById('stock-search').addEventListener('input', (e) => {
-        buildStockList(e.target.value);
+    document.getElementById('stock-search').addEventListener('input', (event) => {
+        buildStockList(event.target.value);
     });
 
-    // Render the echarts chart
-    function renderProfessionalChart(data) {
+    document.querySelectorAll('.timeframe-button').forEach((button) => {
+        button.addEventListener('click', () => switchTimeframe(button.dataset.timeframe));
+    });
+
+    function renderProfessionalChart(data, timeframeLabel) {
         const chartDom = document.getElementById('chart-container');
-        
-        // Single instance management to avoid memory leak and console warnings
+
         if (!myChart) {
             myChart = echarts.init(chartDom);
             window.addEventListener('resize', () => {
@@ -486,7 +556,6 @@
             });
         }
 
-        // Format Candlestick K-line data
         const candlestickData = data.timeline.map((_, i) => [
             data.open[i],
             data.close[i],
@@ -494,50 +563,40 @@
             data.high[i]
         ]);
 
-        // Dynamically style bar charts (Red for positive, Green for negative)
-        const barData = data.force.map(val => {
-            return {
-                value: val,
-                itemStyle: {
-                    color: val >= 0 ? '#eb4d4b' : '#2ecc71',
-                    borderColor: val >= 0 ? '#eb4d4b' : '#2ecc71'
-                }
-            };
-        });
+        const barData = data.force.map((val) => ({
+            value: val,
+            itemStyle: {
+                color: val >= 0 ? '#eb4d4b' : '#2ecc71',
+                borderColor: val >= 0 ? '#eb4d4b' : '#2ecc71'
+            }
+        }));
+
+        const isDaily = data.timeframe === '1d' || currentTimeframe === '1d';
 
         const option = {
             backgroundColor: '#12121a',
             tooltip: {
                 trigger: 'axis',
                 axisPointer: { type: 'cross', lineStyle: { color: '#888', width: 1, type: 'dashed' } },
-                backgroundColor: 'rgba(30, 30, 40, 0.9)',
+                backgroundColor: 'rgba(30, 30, 40, 0.92)',
                 borderColor: '#444',
                 textStyle: { color: '#fff' }
             },
-            // Link crosshair for both grids
             axisPointer: {
                 link: [{ xAxisIndex: 'all' }]
             },
             legend: {
-                data: ['60分K線', '分時大戶買賣力 (張)'],
+                data: [timeframeLabel, '大戶淨買賣力道'],
                 textStyle: { color: '#ccc' },
                 bottom: 5
             },
-            // Grid layout: split into top (K-line) and bottom (force bars)
             grid: [
-                {
-                    left: '5%',
-                    right: '5%',
-                    height: '46%',
-                    top: '8%'
-                },
-                {
-                    left: '5%',
-                    right: '5%',
-                    top: '62%',
-                    height: '20%',
-                    bottom: '18%'
-                }
+                { left: '5%', right: '5%', height: '46%', top: '8%' },
+                { left: '5%', right: '5%', top: '62%', height: '20%', bottom: '18%' }
+            ],
+            dataZoom: [
+                { type: 'inside', xAxisIndex: [0, 1], start: 0, end: 100 },
+                { type: 'slider', xAxisIndex: [0, 1], bottom: 38, height: 18, borderColor: '#2d2d3d', fillerColor: 'rgba(59, 130, 246, 0.18)', textStyle: { color: '#8a8a9e' } }
             ],
             xAxis: [
                 {
@@ -557,26 +616,20 @@
                     scale: true,
                     boundaryGap: true,
                     axisLine: { lineStyle: { color: '#3a3a42' } },
-                    // Formatter to only display date labels on 09:00 occurrences
                     axisLabel: {
                         show: true,
-                        interval: 0,
+                        interval: isDaily ? 'auto' : 0,
                         formatter: function (value) {
-                            if (value && value.includes('09:00')) {
-                                return value.split(' ')[0];
-                            } else {
-                                return '';
-                            }
+                            if (isDaily) return value;
+                            return value && value.includes('09:00') ? value.split(' ')[0] : '';
                         },
-                        textStyle: {
-                            color: '#888888',
-                            fontSize: 11
-                        }
+                        color: '#888',
+                        fontSize: 11
                     },
                     axisTick: {
                         show: true,
-                        interval: function (index, value) {
-                            return value.includes('09:00');
+                        interval: function (_, value) {
+                            return isDaily || (value && value.includes('09:00'));
                         },
                         lineStyle: { color: '#4a4a55' }
                     }
@@ -587,7 +640,7 @@
                     type: 'value',
                     scale: true,
                     gridIndex: 0,
-                    name: '股價 (元)',
+                    name: '價格',
                     nameTextStyle: { color: '#aaa' },
                     axisLabel: { color: '#aaa' },
                     splitLine: { lineStyle: { color: '#222' } },
@@ -596,15 +649,12 @@
                 {
                     type: 'value',
                     gridIndex: 1,
-                    name: '大戶主力 (張)',
+                    name: '力道(張)',
                     nameTextStyle: { color: '#aaa' },
                     axisLabel: {
                         color: '#aaa',
-                        formatter: function(val) {
-                            if (Math.abs(val) >= 1000) {
-                                return (val / 1000) + 'K';
-                            }
-                            return val;
+                        formatter: function (val) {
+                            return Math.abs(val) >= 1000 ? `${val / 1000}K` : val;
                         }
                     },
                     splitLine: { lineStyle: { color: '#222' } }
@@ -612,7 +662,7 @@
             ],
             series: [
                 {
-                    name: '60分K線',
+                    name: timeframeLabel,
                     type: 'candlestick',
                     xAxisIndex: 0,
                     yAxisIndex: 0,
@@ -625,7 +675,7 @@
                     }
                 },
                 {
-                    name: '分時大戶買賣力 (張)',
+                    name: '大戶淨買賣力道',
                     type: 'bar',
                     xAxisIndex: 1,
                     yAxisIndex: 1,
@@ -634,21 +684,25 @@
             ]
         };
 
-        // Redraw chart replacing existing configuration elements cleanly
         myChart.setOption(option, true);
     }
 
-    // Initialize application loading
     const urlParams = new URLSearchParams(window.location.search);
-    const initialStockCode = urlParams.get('code') || '2408';
-    currentStockCode = initialStockCode;
-    
-    // Replace state in history for the initial load to track it properly
-    window.history.replaceState({ code: initialStockCode }, '', window.location.href);
-    
-    // Render stock sidebar and load initial stock's dataset
+    currentStockCode = urlParams.get('code') || '2408';
+    currentTimeframe = urlParams.get('timeframe') || '60m';
+    if (!TIMEFRAMES[currentTimeframe]) {
+        currentTimeframe = '60m';
+    }
+
+    window.history.replaceState(
+        { code: currentStockCode, timeframe: currentTimeframe },
+        '',
+        window.location.href
+    );
+
     buildStockList();
-    loadStockData(initialStockCode);
+    updateTimeframeButtons();
+    loadStockData();
 </script>
 </body>
 </html>

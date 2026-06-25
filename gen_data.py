@@ -6,7 +6,36 @@ import shioaji as sj
 
 from config import *
 
-LOOKBACK_DAYS = 15
+LOOKBACK_DAYS = 90
+
+
+def build_chart_payload(code, contract, df, timeframe):
+    """將 resample 後的 OHLC 與 force 欄位轉成前端圖表格式。"""
+    if timeframe == "1d":
+        timeline = df.index.strftime("%m/%d").tolist()
+        label = "日K"
+    else:
+        timeline = df.index.strftime("%m/%d %H:%M").tolist()
+        label = "60分K"
+
+    return {
+        "code": code,
+        "name": getattr(contract, "name", ""),
+        "timeframe": timeframe,
+        "timeframe_label": label,
+        "timeline": timeline,
+        "open": df["open"].tolist(),
+        "high": df["high"].tolist(),
+        "low": df["low"].tolist(),
+        "close": df["close"].tolist(),
+        "force": df["force"].tolist(),
+    }
+
+
+def save_chart_payload(code, timeframe, payload):
+    os.makedirs(f"data/{timeframe}", exist_ok=True)
+    with open(f"data/{timeframe}/{code}.json", "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False)
 
 
 def calculate_dynamic_threshold(price, total_daily_volume):
@@ -43,6 +72,8 @@ def main():
     api.login(api_key=API_KEY, secret_key=SECRET_KEY)
 
     os.makedirs("data", exist_ok=True)
+    os.makedirs("data/60m", exist_ok=True)
+    os.makedirs("data/1d", exist_ok=True)
     end_date = datetime.date.today()
     start_date = end_date - datetime.timedelta(days=LOOKBACK_DAYS)
 
@@ -155,39 +186,34 @@ def main():
             df_all = pd.concat(all_day_dfs, ignore_index=True)
             df_all.set_index("datetime", inplace=True)
 
+            ohlc_agg = {
+                "open": ("price", "first"),
+                "high": ("price", "max"),
+                "low": ("price", "min"),
+                "close": ("price", "last"),
+                "force": ("force", "sum"),
+            }
+
             # 滾動洗鍊成 60 分鐘 K 線結構
-            df_60m = (
-                df_all.resample("60Min")
-                .agg(
-                    open=("price", "first"),
-                    high=("price", "max"),
-                    low=("price", "min"),
-                    close=("price", "last"),
-                    force=("force", "sum"),
-                )
-                .dropna(subset=["open"])
-            )
+            df_60m = df_all.resample("60Min").agg(**ohlc_agg).dropna(subset=["open"])
 
             # 鎖定常規搓合時段 (09:00 ~ 13:30)
             df_60m = df_60m.between_time("09:00", "13:35")
-            df_60m["time_str"] = df_60m.index.strftime("%m/%d %H:%M")
 
-            # 標準化輸出 ECharts JSON 格式
-            result = {
-                "code": code,
-                "name": getattr(contract, "name", ""),
-                "timeline": df_60m["time_str"].tolist(),
-                "open": df_60m["open"].tolist(),
-                "high": df_60m["high"].tolist(),
-                "low": df_60m["low"].tolist(),
-                "close": df_60m["close"].tolist(),
-                "force": df_60m["force"].tolist(),
-            }
+            # 日 K 使用同一批已去除開收盤集合競價的 tick 聚合，大戶力道為當日淨值。
+            df_1d = df_all.resample("1D").agg(**ohlc_agg).dropna(subset=["open"])
 
+            result_60m = build_chart_payload(code, contract, df_60m, "60m")
+            result_1d = build_chart_payload(code, contract, df_1d, "1d")
+
+            save_chart_payload(code, "60m", result_60m)
+            save_chart_payload(code, "1d", result_1d)
+
+            # 保留舊路徑，讓既有 main.py / draw_chart.py 暫時仍可讀取 60 分 K。
             with open(f"data/{code}.json", "w", encoding="utf-8") as f:
-                json.dump(result, f, ensure_ascii=False)
+                json.dump(result_60m, f, ensure_ascii=False)
             print(
-                f"[成功] {code} 清洗完成！收盤干擾已剔除，高價股防漏水機制成功對齊 XQ 籌碼指標。"
+                f"[成功] {code} 清洗完成！已輸出 60分K {len(df_60m)} 根、日K {len(df_1d)} 根。"
             )
 
         except Exception as e:
