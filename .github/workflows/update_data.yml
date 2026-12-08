@@ -42,7 +42,6 @@ jobs:
     - name: Install Dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install shioaji==1.5.4 pandas
 
     - name: Generate Data
       env:

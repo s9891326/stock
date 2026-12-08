@@ -1,6 +1,6 @@
 twstock==1.4.0
 lxml
 numpy
-shioaji==1.5.4
+shioaji
 pandas==2.3.3
 matplotlib==3.10.9
