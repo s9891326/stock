@@ -1,7 +1,9 @@
+import os
+
 import requests
 
 URL = 'https://notify-api.line.me/api/notify'
-TOKEN = "yDFBjiM8gINkA0w8CLBLBZTGiLoM5XBEb7HBGbH9Uvg"
+TOKEN = os.getenv("LINE_NOTIFY_TOKEN", "")
 HEADERS = {
     'Authorization': 'Bearer ' + TOKEN
 }

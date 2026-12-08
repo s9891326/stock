@@ -1,14 +1,31 @@
-name: Daily Stock Data Update
+name: Update Stock Data and Deploy Pages
 
 on:
   schedule:
-    # 國際標準時 UTC 06:15 ＝ 台灣時間 14:15 (台股盤後資料完全產出時間)
+    # 盤中：UTC 01:00-05:55 = 台灣 09:00-13:55，每 5 分鐘（GitHub 排程可能延遲）
+    - cron: '*/5 1-5 * * 1-5'
+    # 盤後：UTC 06:15 = 台灣 14:15，完整重建並 commit 回 repo 作為隔日基準
     - cron: '15 6 * * 1-5'
-  workflow_dispatch: # 支援手動觸發測試
+  workflow_dispatch: # 手動觸發 = 完整重建
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 jobs:
-  build:
+  update:
     runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      # 盤中排程只抓今天並合併；盤後排程與手動觸發則完整重建並 commit
+      FULL_REBUILD: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '15 6 * * 1-5' }}
     steps:
     - name: Checkout Repository
       uses: actions/checkout@v4
@@ -16,28 +33,41 @@ jobs:
     - name: Setup Python
       uses: actions/setup-python@v5
       with:
-        python-node-version: '3.10'
+        python-version: '3.11'
 
     - name: Install Dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install shioaji pandas tzdata
+        pip install shioaji==1.5.4 pandas
 
-    - name: Restore CA Certificate
-      run: |
-        echo "${{ secrets.SHIOAJI_CA_BASE64 }}" | base64 --decode > Sinopac.pfx
-
-    - name: Run Data Generator
+    - name: Generate Data
       env:
-        SHIOAJI_API_KEY: ${{ secrets.SHIOAJI_API_KEY }}
-        SHIOAJI_SECRET_KEY: ${{ secrets.SHIOAJI_SECRET_KEY }}
-        SHIOAJI_CA_PASSWORD: ${{ secrets.SHIOAJI_CA_PASSWORD }}
-        SHIOAJI_PERSON_ID: ${{ secrets.SHIOAJI_PERSON_ID }}
-      run: python gen_data.py
+        API_KEY: ${{ secrets.SHIOAJI_API_KEY }}
+        SECRET_KEY: ${{ secrets.SHIOAJI_SECRET_KEY }}
+      run: |
+        if [ "$FULL_REBUILD" = "true" ]; then
+          python gen_data.py
+        else
+          python gen_data.py --today
+        fi
 
-    - name: Commit and Push Changes
+    - name: Commit Data (full rebuild only)
+      if: env.FULL_REBUILD == 'true'
       run: |
         git config --local user.email "action@github.com"
         git config --local user.name "GitHub Action"
-        git add data/*.json
-        git diff --quiet && git diff --staged --quiet || (git commit -m "Update stock data: $(date +'%Y-%m-%d')" && git push)
+        git add data
+        git diff --staged --quiet || (git commit -m "Update stock data: $(date -u +'%Y-%m-%d')" && git push)
+
+    - name: Build Site
+      run: |
+        mkdir _site
+        cp index.html _site/
+        cp -r data _site/data
+
+    - uses: actions/upload-pages-artifact@v3
+      with:
+        path: _site
+
+    - id: deployment
+      uses: actions/deploy-pages@v4

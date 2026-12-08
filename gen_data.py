@@ -1,4 +1,5 @@
 import os
+import sys
 import json
 import datetime
 import pandas as pd
@@ -8,6 +9,26 @@ from config import *
 
 LOOKBACK_DAYS = 60
 BIG_ORDER_VALUE = 5_000_000  # 單筆主動單(掃單還原後)成交金額 >= 500 萬視為大戶單
+TW_TZ = datetime.timezone(datetime.timedelta(hours=8))  # CI 主機為 UTC，更新時間需轉台灣時間
+
+
+def merge_payload(old, new):
+    """用 new 的日期取代 old 中同日期的 K 棒，其餘 K 棒保留。"""
+    new_days = {t[:5] for t in new["timeline"]}  # 標籤開頭皆為 "MM/DD"
+    keep = [i for i, t in enumerate(old["timeline"]) if t[:5] not in new_days]
+    merged = dict(new)
+    for k, v in new.items():
+        if isinstance(v, list):
+            merged[k] = [old[k][i] for i in keep] + v
+    return merged
+
+
+def load_payload(code, timeframe):
+    path = f"data/{timeframe}/{code}.json"
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
 
 
 def build_chart_payload(code, contract, df, timeframe):
@@ -24,12 +45,16 @@ def build_chart_payload(code, contract, df, timeframe):
         "name": getattr(contract, "name", ""),
         "timeframe": timeframe,
         "timeframe_label": label,
+        "updated_at": datetime.datetime.now(TW_TZ).strftime("%m/%d %H:%M"),
         "timeline": timeline,
         "open": df["open"].tolist(),
         "high": df["high"].tolist(),
         "low": df["low"].tolist(),
         "close": df["close"].tolist(),
         "force": df["force"].tolist(),
+        "big_buy": df["big_buy"].tolist(),
+        "big_sell": df["big_sell"].tolist(),
+        "turnover": df["turnover"].tolist(),
     }
 
 
@@ -50,6 +75,10 @@ def aggregate_timeframe(df_price, df_force, rule):
     df = df_price.resample(rule).agg(**ohlc_agg).dropna(subset=["open"])
     force = df_force["force"].resample(rule).sum()
     df["force"] = force.reindex(df.index).fillna(0).astype(int)
+    # 大戶買賣比 / 大戶差比所需的金額欄位:大戶買進額、大戶賣出額、總成交額(元)
+    for col in ["big_buy", "big_sell", "turnover"]:
+        agg = df_force[col].resample(rule).sum()
+        df[col] = agg.reindex(df.index).fillna(0).round().astype("int64")
     return df
 
 
@@ -64,7 +93,9 @@ def main():
     os.makedirs("data/60m", exist_ok=True)
     os.makedirs("data/1d", exist_ok=True)
     end_date = datetime.date.today()
-    start_date = end_date - datetime.timedelta(days=LOOKBACK_DAYS)
+    # --today：只重抓今天並合併進既有 JSON（盤中排程用）；預設重建完整 LOOKBACK_DAYS
+    today_only = "--today" in sys.argv
+    start_date = end_date if today_only else end_date - datetime.timedelta(days=LOOKBACK_DAYS)
 
     for code in TARGET_STOCKS:
         print(f"[開始] 開始動態精煉 {code} 的高純度大戶籌碼數據...")
@@ -159,7 +190,28 @@ def main():
                             orders["volume"] * orders["direction"]
                         )
 
-                        all_order_dfs.append(orders[["datetime", "force"]])
+                        # 大戶買進/賣出金額(僅大戶單);總成交金額為全部主動單加總
+                        orders["big_buy"] = 0.0
+                        orders["big_sell"] = 0.0
+                        orders.loc[
+                            is_big_order & (orders["direction"] == 1), "big_buy"
+                        ] = orders["value"]
+                        orders.loc[
+                            is_big_order & (orders["direction"] == -1), "big_sell"
+                        ] = orders["value"]
+                        orders["turnover"] = orders["value"]
+
+                        all_order_dfs.append(
+                            orders[
+                                [
+                                    "datetime",
+                                    "force",
+                                    "big_buy",
+                                    "big_sell",
+                                    "turnover",
+                                ]
+                            ]
+                        )
                 except Exception as e:
                     print(f"跳過 {date_str} 異常交易日: {e}")
 
@@ -180,6 +232,12 @@ def main():
 
             result_60m = build_chart_payload(code, contract, df_60m, "60m")
             result_1d = build_chart_payload(code, contract, df_1d, "1d")
+
+            if today_only:
+                for tf, result in (("60m", result_60m), ("1d", result_1d)):
+                    old = load_payload(code, tf)
+                    if old:
+                        result.update(merge_payload(old, result))
 
             save_chart_payload(code, "60m", result_60m)
             save_chart_payload(code, "1d", result_1d)

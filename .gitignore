@@ -314,3 +314,5 @@ cython_debug/
 
 # End of https://www.toptal.com/developers/gitignore/api/intellij+all,pycharm+all,python,direnv
 .DS_Store
+# Shioaji 憑證
+*.pfx

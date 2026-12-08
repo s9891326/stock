@@ -229,7 +229,8 @@
             flex-shrink: 0;
         }
 
-        .timeframe-toggle {
+        .timeframe-toggle,
+        .view-toggle {
             display: inline-flex;
             padding: 3px;
             background: #1c1c28;
@@ -238,7 +239,8 @@
             gap: 3px;
         }
 
-        .timeframe-button {
+        .timeframe-button,
+        .view-button {
             border: 0;
             min-width: 64px;
             height: 30px;
@@ -252,7 +254,8 @@
             cursor: pointer;
         }
 
-        .timeframe-button.active {
+        .timeframe-button.active,
+        .view-button.active {
             color: #fff;
             background: #3b82f6;
         }
@@ -378,6 +381,10 @@
                     <div id="subtitle" class="subtitle">載入資料中...</div>
                 </div>
                 <div class="toolbar">
+                    <div class="view-toggle" aria-label="切換檢視">
+                        <button class="view-button active" type="button" data-view="kline">個股K線</button>
+                        <button class="view-button" type="button" data-view="rrg">籌碼輪動</button>
+                    </div>
                     <div class="timeframe-toggle" aria-label="切換 K 線週期">
                         <button class="timeframe-button active" type="button" data-timeframe="60m">60分</button>
                         <button class="timeframe-button" type="button" data-timeframe="1d">日K</button>
@@ -396,19 +403,33 @@
 
 <script>
     const STOCK_NAMES = {
+        '2408': '南亞科',
+        '8049': '南電',
+        '3037': '欣興',
+        '3189': '景碩',
+        '3017': '奇鋐',
+        '3324': '雙鴻',
+        '6515': '穎威',
+        '2360': '致茂',
+        '3711': '日月光投控',
+        '3026': '禾伸堂',
+        '6510': '精測',
+
         '1785': '光洋科',
         '2330': '台積電',
         '2337': '旺宏',
         '2344': '華邦電',
-        '2408': '南亞科',
-        '3017': '奇鋐',
         '3149': '正達',
-        "8049": "南電",
-        "3037": "欣興",
-        '3189': '景碩',
         '3661': '世芯-KY',
-        "8261":  '富鼎',
-        "6525": '捷敏-KY',
+        '8261':  '富鼎',
+        '6525': '捷敏-KY',
+        '3491':'昇達科',
+        '6510':'精測',
+        '2303':'聯電',
+        '2317':'鴻海',
+        '5475':'德宏',
+        '6187':'萬潤',
+        '2467':'志聖',
         '00981A': '主動統一台股增長',
         '00988A': '主動群益台灣強棒',
         '00947': '台新臺灣IC設計'
@@ -421,7 +442,28 @@
 
     let currentStockCode = '';
     let currentTimeframe = '60m';
+    let currentView = 'kline';
     let myChart = null;
+
+    // 籌碼輪動 (RRG) 參數
+    const RRG_LOOKBACK = 5;      // 近 5 個交易日彙總
+    const RRG_X_THRESHOLD = 70;  // 大戶買賣比強弱分界
+    const RRG_Y_THRESHOLD = 20;  // 大戶差比強弱分界
+    const RRG_ZONES = {
+        lead:    { label: '領先區', color: '#2ecc71' },
+        improve: { label: '改善區', color: '#3b82f6' },
+        weaken:  { label: '弱化區', color: '#e67e22' },
+        lag:     { label: '落後區', color: '#7f8c8d' }
+    };
+
+    function rrgZone(ratio, diff) {
+        const strong = diff >= RRG_Y_THRESHOLD;
+        const high = ratio >= RRG_X_THRESHOLD;
+        if (high && strong) return 'lead';
+        if (!high && strong) return 'improve';
+        if (high && !strong) return 'weaken';
+        return 'lag';
+    }
 
     function buildStockList(filterText = '') {
         const listContainer = document.getElementById('stock-list');
@@ -488,11 +530,72 @@
         loadStockData();
     }
 
+    function switchView(view) {
+        if (view !== 'kline' && view !== 'rrg') return;
+        if (currentView === view) return;
+        currentView = view;
+        document.querySelectorAll('.view-button').forEach((button) => {
+            button.classList.toggle('active', button.dataset.view === view);
+        });
+        document.querySelector('.timeframe-toggle').style.display = view === 'rrg' ? 'none' : '';
+        if (view === 'rrg') {
+            loadRrgData();
+        } else {
+            loadStockData();
+        }
+    }
+
+    function loadRrgData() {
+        const errorEl = document.getElementById('error-msg');
+        const subtitleEl = document.getElementById('subtitle');
+        const titleEl = document.getElementById('title');
+
+        errorEl.style.display = 'none';
+        titleEl.innerText = `籌碼輪動圖 (RRG) · 近 ${RRG_LOOKBACK} 日`;
+        subtitleEl.innerText = '載入資料中...';
+
+        const codes = Object.keys(STOCK_NAMES);
+        Promise.all(codes.map((code) =>
+            fetch(`./data/1d/${code}.json`, { cache: 'no-store' })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((d) => {
+                    if (!d || !Array.isArray(d.turnover) || !Array.isArray(d.big_buy)) return null;
+                    const n = d.turnover.length;
+                    const start = Math.max(0, n - RRG_LOOKBACK);
+                    let buy = 0, sell = 0, turnover = 0;
+                    for (let i = start; i < n; i++) {
+                        buy += d.big_buy[i] || 0;
+                        sell += d.big_sell[i] || 0;
+                        turnover += d.turnover[i] || 0;
+                    }
+                    if (buy + sell <= 0 || turnover <= 0) return null;
+                    const ratio = (buy / (buy + sell)) * 100;
+                    const diff = ((buy - sell) / turnover) * 100;
+                    return { code, name: STOCK_NAMES[code] || code, ratio, diff, zone: rrgZone(ratio, diff) };
+                })
+                .catch(() => null)
+        )).then((rows) => {
+            const points = rows.filter(Boolean);
+            if (!points.length) {
+                errorEl.innerText = '載入失敗：找不到含大戶金額欄位的資料，請先用新版 gen_data.py 重新產生 data/1d/*.json。';
+                errorEl.style.display = 'block';
+                subtitleEl.innerText = '資料載入失敗';
+                if (myChart) myChart.clear();
+                return;
+            }
+            const improving = points.filter((p) => p.zone === 'improve');
+            subtitleEl.innerText = improving.length
+                ? `改善區：${improving.map((p) => `${p.code} ${p.name}`).join('、')}`
+                : '目前無個股落在改善區';
+            renderRrgChart(points);
+        });
+    }
+
     function getDataUrl(code, timeframe) {
         return `./data/${TIMEFRAMES[timeframe].path}/${code}.json`;
     }
 
-    function loadStockData() {
+    function loadStockData(silent = false) {
         const errorEl = document.getElementById('error-msg');
         const subtitleEl = document.getElementById('subtitle');
         const titleEl = document.getElementById('title');
@@ -500,12 +603,17 @@
         const stockName = STOCK_NAMES[currentStockCode] || '';
         const displayName = stockName ? `${currentStockCode} ${stockName}` : currentStockCode;
 
-        errorEl.style.display = 'none';
-        errorEl.innerText = '';
-        subtitleEl.innerText = '載入資料中...';
-        titleEl.innerText = `${displayName} ${timeframeLabel}`;
+        // 自動刷新時沿用畫面上的縮放範圍，避免每分鐘重置
+        const zoom = silent && myChart && (myChart.getOption().dataZoom || [])[0];
 
-        fetch(getDataUrl(currentStockCode, currentTimeframe))
+        if (!silent) {
+            errorEl.style.display = 'none';
+            errorEl.innerText = '';
+            subtitleEl.innerText = '載入資料中...';
+            titleEl.innerText = `${displayName} ${timeframeLabel}`;
+        }
+
+        fetch(getDataUrl(currentStockCode, currentTimeframe), { cache: 'no-store' })
             .then((response) => {
                 if (!response.ok) {
                     throw new Error(`找不到 ${displayName} 的 ${timeframeLabel} 資料，請先執行 gen_data.py 重新產生。`);
@@ -517,10 +625,15 @@
                 const finalDisplayName = name ? `${data.code} ${name}` : data.code;
                 const finalTimeframeLabel = data.timeframe_label || timeframeLabel;
                 titleEl.innerText = `${finalDisplayName} ${finalTimeframeLabel}`;
-                subtitleEl.innerText = `共 ${data.timeline.length} 根 K 線 | 大戶力道單位：張`;
+                const updated = data.updated_at ? ` | 更新：${data.updated_at}` : '';
+                subtitleEl.innerText = `共 ${data.timeline.length} 根 K 線 | 大戶力道單位：張${updated}`;
                 renderProfessionalChart(data, finalTimeframeLabel);
+                if (zoom) {
+                    myChart.dispatchAction({ type: 'dataZoom', start: zoom.start, end: zoom.end });
+                }
             })
             .catch((err) => {
+                if (silent) return; // 自動刷新失敗時保留現有圖表
                 errorEl.innerText = `載入失敗：${err.message}`;
                 errorEl.style.display = 'block';
                 subtitleEl.innerText = '資料載入失敗';
@@ -529,6 +642,13 @@
                 }
             });
     }
+
+    // 每 60 秒自動刷新目前畫面（頁面在背景時不刷新）
+    setInterval(() => {
+        if (document.hidden) return;
+        if (currentView === 'rrg') loadRrgData();
+        else loadStockData(true);
+    }, 60000);
 
     window.addEventListener('popstate', (event) => {
         const params = new URLSearchParams(window.location.search);
@@ -549,6 +669,89 @@
     document.querySelectorAll('.timeframe-button').forEach((button) => {
         button.addEventListener('click', () => switchTimeframe(button.dataset.timeframe));
     });
+
+    document.querySelectorAll('.view-button').forEach((button) => {
+        button.addEventListener('click', () => switchView(button.dataset.view));
+    });
+
+    function renderRrgChart(points) {
+        const chartDom = document.getElementById('chart-container');
+        if (!myChart) {
+            myChart = echarts.init(chartDom);
+            window.addEventListener('resize', () => { myChart && myChart.resize(); });
+        }
+
+        const diffs = points.map((p) => p.diff);
+        const yMax = Math.max(RRG_Y_THRESHOLD + 15, ...diffs) + 10;
+        const yMin = Math.min(-15, ...diffs) - 10;
+        const faint = (hex) => hex + '1f';
+
+        const areaCell = (color, name, x0, y0, x1, y1, pos) => ([
+            { xAxis: x0, yAxis: y0, itemStyle: { color: faint(color) },
+              label: { show: true, formatter: name, position: pos, color: color, fontSize: 13, fontWeight: 'bold' } },
+            { xAxis: x1, yAxis: y1 }
+        ]);
+
+        const option = {
+            backgroundColor: '#12121a',
+            tooltip: {
+                trigger: 'item',
+                backgroundColor: 'rgba(30, 30, 40, 0.92)',
+                borderColor: '#444',
+                textStyle: { color: '#fff' },
+                formatter: (p) => {
+                    const d = p.data;
+                    return `<b>${d.code} ${d.name}</b><br/>大戶買賣比：${d.value[0].toFixed(1)}%<br/>`
+                        + `大戶差比：${d.value[1].toFixed(1)}%<br/>區域：${RRG_ZONES[d.zone].label}`;
+                }
+            },
+            grid: { left: 60, right: 30, top: 30, bottom: 50 },
+            xAxis: {
+                type: 'value', name: '大戶買賣比 (%)', min: 0, max: 100,
+                nameLocation: 'middle', nameGap: 28, nameTextStyle: { color: '#aaa' },
+                axisLabel: { color: '#aaa' }, splitLine: { lineStyle: { color: '#222' } }
+            },
+            yAxis: {
+                type: 'value', name: '大戶差比 (%)', min: Math.round(yMin), max: Math.round(yMax),
+                nameTextStyle: { color: '#aaa' }, axisLabel: { color: '#aaa' },
+                splitLine: { lineStyle: { color: '#222' } }
+            },
+            series: [{
+                type: 'scatter',
+                symbolSize: (v, p) => (p.data.zone === 'improve' ? 20 : 13),
+                label: {
+                    show: true, position: 'top', color: '#ccc', fontSize: 11,
+                    formatter: (p) => `${p.data.code} ${p.data.name}`
+                },
+                itemStyle: { color: (p) => RRG_ZONES[p.data.zone].color },
+                data: points.map((p) => ({
+                    value: [p.ratio, p.diff], code: p.code, name: p.name, zone: p.zone
+                })),
+                markLine: {
+                    silent: true, symbol: 'none', label: { show: false },
+                    lineStyle: { color: '#555', type: 'dashed' },
+                    data: [{ xAxis: RRG_X_THRESHOLD }, { yAxis: RRG_Y_THRESHOLD }]
+                },
+                markArea: {
+                    silent: true,
+                    data: [
+                        areaCell(RRG_ZONES.improve.color, '改善區', 0, RRG_Y_THRESHOLD, RRG_X_THRESHOLD, yMax, 'insideTopLeft'),
+                        areaCell(RRG_ZONES.lead.color, '領先區', RRG_X_THRESHOLD, RRG_Y_THRESHOLD, 100, yMax, 'insideTopRight'),
+                        areaCell(RRG_ZONES.lag.color, '落後區', 0, yMin, RRG_X_THRESHOLD, RRG_Y_THRESHOLD, 'insideBottomLeft'),
+                        areaCell(RRG_ZONES.weaken.color, '弱化區', RRG_X_THRESHOLD, yMin, 100, RRG_Y_THRESHOLD, 'insideBottomRight')
+                    ]
+                }
+            }]
+        };
+
+        myChart.setOption(option, true);
+        myChart.off('click');
+        myChart.on('click', (params) => {
+            if (currentView !== 'rrg' || !params.data || !params.data.code) return;
+            switchView('kline');
+            switchStock(params.data.code);
+        });
+    }
 
     function renderProfessionalChart(data, timeframeLabel) {
         const chartDom = document.getElementById('chart-container');
