@@ -6,6 +6,10 @@ on:
     - cron: '*/5 1-5 * * 1-5'
     # 盤後：UTC 06:15 = 台灣 14:15，完整重建並 commit 回 repo 作為隔日基準
     - cron: '15 6 * * 1-5'
+  push:
+    # 改股票清單或前端後立即更新（新股票會自動回補歷史）
+    branches: [main, master]
+    paths: [config.py, gen_data.py, index.html]
   workflow_dispatch: # 手動觸發 = 完整重建
 
 permissions:

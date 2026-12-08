@@ -402,38 +402,8 @@
 </div>
 
 <script>
-    const STOCK_NAMES = {
-        '2408': '南亞科',
-        '8049': '南電',
-        '3037': '欣興',
-        '3189': '景碩',
-        '3017': '奇鋐',
-        '3324': '雙鴻',
-        '6515': '穎威',
-        '2360': '致茂',
-        '3711': '日月光投控',
-        '3026': '禾伸堂',
-        '6510': '精測',
-
-        '1785': '光洋科',
-        '2330': '台積電',
-        '2337': '旺宏',
-        '2344': '華邦電',
-        '3149': '正達',
-        '3661': '世芯-KY',
-        '8261':  '富鼎',
-        '6525': '捷敏-KY',
-        '3491':'昇達科',
-        '6510':'精測',
-        '2303':'聯電',
-        '2317':'鴻海',
-        '5475':'德宏',
-        '6187':'萬潤',
-        '2467':'志聖',
-        '00981A': '主動統一台股增長',
-        '00988A': '主動群益台灣強棒',
-        '00947': '台新臺灣IC設計'
-    };
+    // 股票清單由 data/stocks.json 載入（唯一來源是 config.py 的 TARGET_STOCKS）
+    const STOCK_NAMES = {};
 
     const TIMEFRAMES = {
         '60m': { label: '60分K', badge: '60分', path: '60m' },
@@ -652,7 +622,7 @@
 
     window.addEventListener('popstate', (event) => {
         const params = new URLSearchParams(window.location.search);
-        currentStockCode = (event.state && event.state.code) || params.get('code') || '2408';
+        currentStockCode = (event.state && event.state.code) || params.get('code') || Object.keys(STOCK_NAMES)[0];
         currentTimeframe = (event.state && event.state.timeframe) || params.get('timeframe') || '60m';
         if (!TIMEFRAMES[currentTimeframe]) {
             currentTimeframe = '60m';
@@ -894,22 +864,42 @@
         myChart.setOption(option, true);
     }
 
-    const urlParams = new URLSearchParams(window.location.search);
-    currentStockCode = urlParams.get('code') || '2408';
-    currentTimeframe = urlParams.get('timeframe') || '60m';
-    if (!TIMEFRAMES[currentTimeframe]) {
-        currentTimeframe = '60m';
+    function init() {
+        const urlParams = new URLSearchParams(window.location.search);
+        const codes = Object.keys(STOCK_NAMES);
+        const urlCode = urlParams.get('code');
+        currentStockCode = STOCK_NAMES[urlCode] !== undefined ? urlCode : codes[0];
+        currentTimeframe = urlParams.get('timeframe') || '60m';
+        if (!TIMEFRAMES[currentTimeframe]) {
+            currentTimeframe = '60m';
+        }
+
+        window.history.replaceState(
+            { code: currentStockCode, timeframe: currentTimeframe },
+            '',
+            window.location.href
+        );
+
+        buildStockList();
+        updateTimeframeButtons();
+        loadStockData();
     }
 
-    window.history.replaceState(
-        { code: currentStockCode, timeframe: currentTimeframe },
-        '',
-        window.location.href
-    );
-
-    buildStockList();
-    updateTimeframeButtons();
-    loadStockData();
+    fetch('./data/stocks.json', { cache: 'no-store' })
+        .then((r) => {
+            if (!r.ok) throw new Error('找不到 data/stocks.json，請先執行 gen_data.py。');
+            return r.json();
+        })
+        .then((stocks) => {
+            stocks.forEach((s) => { STOCK_NAMES[s.code] = s.name || s.code; });
+            if (!stocks.length) throw new Error('股票清單是空的，請在 config.py 的 TARGET_STOCKS 加入股票。');
+            init();
+        })
+        .catch((err) => {
+            const errorEl = document.getElementById('error-msg');
+            errorEl.innerText = `載入失敗：${err.message}`;
+            errorEl.style.display = 'block';
+        });
 </script>
 </body>
 </html>

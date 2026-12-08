@@ -31,6 +31,23 @@ def load_payload(code, timeframe):
         return json.load(f)
 
 
+def has_history(code):
+    """既有資料是否完整可供增量合併（新增的股票或舊格式檔需要完整回補）。"""
+    payloads = [load_payload(code, tf) for tf in ("60m", "1d")]
+    return all(p and "big_buy" in p for p in payloads)
+
+
+def write_manifest(codes):
+    """輸出前端股票清單 data/stocks.json：TARGET_STOCKS 是唯一的股票來源。"""
+    stocks = []
+    for code in codes:
+        payload = load_payload(code, "1d")
+        if payload:
+            stocks.append({"code": code, "name": payload.get("name", "")})
+    with open("data/stocks.json", "w", encoding="utf-8") as f:
+        json.dump(stocks, f, ensure_ascii=False)
+
+
 def build_chart_payload(code, contract, df, timeframe):
     """將 resample 後的 OHLC 與 force 欄位轉成前端圖表格式。"""
     if timeframe == "1d":
@@ -93,18 +110,22 @@ def main():
     os.makedirs("data/60m", exist_ok=True)
     os.makedirs("data/1d", exist_ok=True)
     end_date = datetime.date.today()
-    # --today：只重抓今天並合併進既有 JSON（盤中排程用）；預設重建完整 LOOKBACK_DAYS
+    full_start = end_date - datetime.timedelta(days=LOOKBACK_DAYS)
+    # --today：已有歷史的股票只重抓今天並合併（盤中排程用）；新股票自動完整回補
     today_only = "--today" in sys.argv
-    start_date = end_date if today_only else end_date - datetime.timedelta(days=LOOKBACK_DAYS)
+    codes = list(dict.fromkeys(TARGET_STOCKS))  # 去除重複代號並保留順序
 
-    for code in TARGET_STOCKS:
+    for code in codes:
         print(f"[開始] 開始動態精煉 {code} 的高純度大戶籌碼數據...")
         try:
             contract = api.Contracts.Stocks[code]
             all_price_dfs = []
             all_order_dfs = []
 
-            date_range = pd.date_range(start=start_date, end=end_date)
+            incremental = today_only and has_history(code)
+            date_range = pd.date_range(
+                start=end_date if incremental else full_start, end=end_date
+            )
             for current_date in date_range:
                 if current_date.weekday() in [5, 6]:  # 濾除週末
                     continue
@@ -233,7 +254,7 @@ def main():
             result_60m = build_chart_payload(code, contract, df_60m, "60m")
             result_1d = build_chart_payload(code, contract, df_1d, "1d")
 
-            if today_only:
+            if incremental:
                 for tf, result in (("60m", result_60m), ("1d", result_1d)):
                     old = load_payload(code, tf)
                     if old:
@@ -252,6 +273,7 @@ def main():
         except Exception as e:
             print(f"[失敗] {code} 洗鍊模組崩潰: {e}")
 
+    write_manifest(codes)
     api.logout()
 
 
