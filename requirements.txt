@@ -1,6 +1,7 @@
-twstock==1.4.0
-lxml
-numpy
-shioaji
-pandas==2.3.3
-matplotlib==3.10.9
+# 本機與 GitHub Actions 共用同一份
+# shioaji 在 Linux 上 PyPI 只提供 1.5.7 以後的版本，故不鎖 1.5.4
+shioaji>=1.5.7,<1.6
+pandas>=2.2,<3
+numpy        # draw_chart.py
+matplotlib   # draw_chart.py
+requests     # utils/line_notify.py
