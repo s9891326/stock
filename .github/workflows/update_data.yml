@@ -2,15 +2,15 @@ name: Update Stock Data and Deploy Pages
 
 on:
   schedule:
-    # 盤中：UTC 01:00-05:55 = 台灣 09:00-13:55，每 5 分鐘（GitHub 排程可能延遲）
-    - cron: '*/5 1-5 * * 1-5'
+    # 盤中：UTC 01:00-05:00 = 台灣 09:00-13:00，每小時一次（GitHub 排程可能延遲）
+    - cron: '7 1-5 * * 1-5'
     # 盤後：UTC 06:15 = 台灣 14:15，完整重建並 commit 回 repo 作為隔日基準
     - cron: '15 6 * * 1-5'
   push:
-    # 改股票清單或前端後立即更新（新股票會自動回補歷史）
-    branches: [main, master]
-    paths: [config.py, gen_data.py, index.html]
-  workflow_dispatch: # 手動觸發 = 完整重建
+    branches: master
+    # 改觀測名單（網頁編輯會 commit watchlist.json）或前端後立即更新；新股票會自動回補歷史
+    paths: [watchlist.json, config.py, gen_data.py, index.html]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -49,6 +49,7 @@ jobs:
       env:
         API_KEY: ${{ secrets.SHIOAJI_API_KEY }}
         SECRET_KEY: ${{ secrets.SHIOAJI_SECRET_KEY }}
+        PYTHONUNBUFFERED: 1
       run: |
         if [ "$FULL_REBUILD" = "true" ]; then
           python gen_data.py

@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>持股 K 線與大戶力道監控</title>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap');
 
@@ -164,6 +165,105 @@
         .stock-item.active .stock-badge {
             background: #3b82f6;
             color: #fff;
+        }
+
+        /* 觀測名單編輯模式 */
+        .sidebar-title-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+        }
+
+        .sidebar-title-row .sidebar-title {
+            margin: 0;
+        }
+
+        .edit-actions,
+        .edit-panel {
+            display: flex;
+            gap: 8px;
+        }
+
+        .edit-panel {
+            display: none;
+        }
+
+        .sidebar.editing .edit-panel {
+            display: flex;
+        }
+
+        .sidebar.editing #stock-search {
+            display: none;
+        }
+
+        .edit-button {
+            border: 1px solid #2d2d3d;
+            background: #1c1c28;
+            color: #a1a1b5;
+            padding: 5px 12px;
+            border-radius: 6px;
+            font: inherit;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        .edit-button.primary {
+            background: #3b82f6;
+            border-color: #3b82f6;
+            color: #fff;
+        }
+
+        .edit-button:disabled {
+            opacity: 0.6;
+            cursor: wait;
+        }
+
+        .edit-status {
+            font-size: 12px;
+            color: #8a8a9e;
+            margin-top: 8px;
+        }
+
+        .edit-status:empty {
+            display: none;
+        }
+
+        .edit-status.error {
+            color: #ef4444;
+        }
+
+        .stock-left {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-width: 0;
+        }
+
+        .drag-handle {
+            color: #5a5a70;
+            cursor: grab;
+            font-size: 14px;
+            letter-spacing: -2px;
+        }
+
+        .stock-remove {
+            border: 0;
+            background: transparent;
+            color: #8a8a9e;
+            font-size: 16px;
+            padding: 4px 8px;
+            cursor: pointer;
+        }
+
+        .stock-remove:hover {
+            color: #ef4444;
+        }
+
+        .sortable-ghost {
+            opacity: 0.4;
         }
 
         .main-content {
@@ -367,8 +467,19 @@
 <div class="app-layout">
     <aside class="sidebar">
         <div class="sidebar-header">
-            <h2 class="sidebar-title">持股清單</h2>
+            <div class="sidebar-title-row">
+                <h2 class="sidebar-title">持股清單</h2>
+                <div class="edit-actions">
+                    <button id="edit-cancel" class="edit-button" type="button" hidden>取消</button>
+                    <button id="edit-toggle" class="edit-button" type="button">編輯</button>
+                </div>
+            </div>
             <input type="text" id="stock-search" class="search-input" placeholder="搜尋代號或名稱...">
+            <div class="edit-panel">
+                <input type="text" id="add-code" class="search-input" placeholder="輸入代號新增，如 2454">
+                <button id="add-button" class="edit-button" type="button">新增</button>
+            </div>
+            <div id="edit-status" class="edit-status"></div>
         </div>
         <div class="stock-list" id="stock-list"></div>
     </aside>
@@ -402,8 +513,19 @@
 </div>
 
 <script>
-    // 股票清單由 data/stocks.json 載入（唯一來源是 config.py 的 TARGET_STOCKS）
+    // 股票清單由 data/stocks.json 載入（唯一來源是 repo 的 watchlist.json）
+    // 順序另存陣列：物件的數字鍵（如 "2330"）會被 JS 自動按數字排序
+    let STOCK_CODES = [];
     const STOCK_NAMES = {};
+
+    // 編輯模式：透過 GitHub API 把新清單 commit 回 watchlist.json，觸發 Action 更新資料
+    const GITHUB_REPO = 's9891326/stock';
+    const WATCHLIST_API = `https://api.github.com/repos/${GITHUB_REPO}/contents/watchlist.json`;
+    const TOKEN_KEY = 'gh_token';
+    let editing = false;
+    let editCodes = [];
+    let watchlistSha = '';
+    let sortable = null;
 
     const TIMEFRAMES = {
         '60m': { label: '60分K', badge: '60分', path: '60m' },
@@ -438,9 +560,10 @@
     function buildStockList(filterText = '') {
         const listContainer = document.getElementById('stock-list');
         listContainer.innerHTML = '';
-        const normalizedFilter = filterText.toLowerCase().trim();
+        const normalizedFilter = editing ? '' : filterText.toLowerCase().trim();
 
-        Object.entries(STOCK_NAMES).forEach(([code, name]) => {
+        (editing ? editCodes : STOCK_CODES).forEach((code) => {
+            const name = STOCK_NAMES[code] || (editing ? '尚無資料' : '');
             if (normalizedFilter &&
                 !code.toLowerCase().includes(normalizedFilter) &&
                 !name.toLowerCase().includes(normalizedFilter)) {
@@ -450,17 +573,137 @@
             const item = document.createElement('div');
             item.className = `stock-item ${code === currentStockCode ? 'active' : ''}`;
             item.setAttribute('data-code', code);
-            item.innerHTML = `
+            const info = `
                 <div class="stock-info">
                     <span class="stock-code">${code}</span>
                     <span class="stock-name">${name}</span>
-                </div>
-                <span class="stock-badge">${TIMEFRAMES[currentTimeframe].badge}</span>
-            `;
+                </div>`;
 
-            item.addEventListener('click', () => switchStock(code));
+            if (editing) {
+                item.innerHTML = `
+                    <div class="stock-left"><span class="drag-handle">⋮⋮</span>${info}</div>
+                    <button class="stock-remove" type="button" title="移除">✕</button>
+                `;
+                item.querySelector('.stock-remove').addEventListener('click', () => {
+                    editCodes = editCodes.filter((c) => c !== code);
+                    buildStockList();
+                });
+            } else {
+                item.innerHTML = `${info}
+                    <span class="stock-badge">${TIMEFRAMES[currentTimeframe].badge}</span>
+                `;
+                item.addEventListener('click', () => switchStock(code));
+            }
             listContainer.appendChild(item);
         });
+    }
+
+    function setEditStatus(message, isError = false) {
+        const el = document.getElementById('edit-status');
+        el.innerText = message;
+        el.classList.toggle('error', isError);
+    }
+
+    function setEditing(value) {
+        editing = value;
+        document.querySelector('.sidebar').classList.toggle('editing', value);
+        const toggle = document.getElementById('edit-toggle');
+        toggle.innerText = value ? '儲存' : '編輯';
+        toggle.classList.toggle('primary', value);
+        document.getElementById('edit-cancel').hidden = !value;
+        sortable.option('disabled', !value);
+        buildStockList(value ? '' : document.getElementById('stock-search').value);
+    }
+
+    function githubHeaders(token) {
+        const headers = { Accept: 'application/vnd.github+json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+        return headers;
+    }
+
+    // 以 repo 上的 watchlist.json 為準開始編輯（Pages 重新部署前，stocks.json 可能還是舊清單）
+    async function startEditing() {
+        const toggle = document.getElementById('edit-toggle');
+        toggle.disabled = true;
+        setEditStatus('讀取觀測名單中...');
+        try {
+            const res = await fetch(WATCHLIST_API, {
+                headers: githubHeaders(localStorage.getItem(TOKEN_KEY)),
+                cache: 'no-store'
+            });
+            if (!res.ok) throw new Error(`讀取 watchlist.json 失敗 (${res.status})`);
+            const data = await res.json();
+            editCodes = JSON.parse(atob(data.content));
+            watchlistSha = data.sha;
+            setEditStatus('拖拉排序、✕ 移除、輸入代號新增，完成後按「儲存」。');
+            setEditing(true);
+        } catch (err) {
+            setEditStatus(err.message, true);
+        } finally {
+            toggle.disabled = false;
+        }
+    }
+
+    async function saveEditing() {
+        if (!editCodes.length) {
+            setEditStatus('清單至少要保留一檔股票。', true);
+            return;
+        }
+        let token = localStorage.getItem(TOKEN_KEY);
+        if (!token) {
+            token = (prompt('請輸入 GitHub Token（需此 repo 的 Contents 讀寫權限，只會存在這個瀏覽器）') || '').trim();
+            if (!token) return;
+        }
+
+        const toggle = document.getElementById('edit-toggle');
+        toggle.disabled = true;
+        setEditStatus('儲存中...');
+        try {
+            const res = await fetch(WATCHLIST_API, {
+                method: 'PUT',
+                headers: githubHeaders(token),
+                body: JSON.stringify({
+                    message: 'Update watchlist from web',
+                    content: btoa(JSON.stringify(editCodes, null, 2) + '\n'),
+                    sha: watchlistSha
+                })
+            });
+            if (res.status === 401 || res.status === 403 || res.status === 404) {
+                localStorage.removeItem(TOKEN_KEY);
+                throw new Error(`Token 無效或權限不足 (${res.status})，請重新儲存並輸入 Token。`);
+            }
+            if (res.status === 409) {
+                throw new Error('觀測名單已在別處被修改，請按「取消」後重新編輯。');
+            }
+            if (!res.ok) throw new Error(`儲存失敗 (${res.status})`);
+            localStorage.setItem(TOKEN_KEY, token);
+
+            STOCK_CODES = [...editCodes];
+            setEditing(false);
+            setEditStatus('已儲存。GitHub Action 更新資料後（約數分鐘）重新整理即可看到新股票資料。');
+            if (!STOCK_CODES.includes(currentStockCode)) switchStock(STOCK_CODES[0]);
+        } catch (err) {
+            setEditStatus(err.message, true);
+        } finally {
+            toggle.disabled = false;
+        }
+    }
+
+    function addEditCode() {
+        const input = document.getElementById('add-code');
+        const code = input.value.trim().toUpperCase();
+        if (!/^[0-9A-Z]{4,6}$/.test(code)) {
+            setEditStatus('代號格式不正確（4–6 碼英數字）。', true);
+            return;
+        }
+        if (editCodes.includes(code)) {
+            setEditStatus(`${code} 已在清單中。`, true);
+            return;
+        }
+        editCodes.push(code);
+        input.value = '';
+        setEditStatus(`已加入 ${code}，按「儲存」後生效。`);
+        buildStockList();
     }
 
     function updateTimeframeButtons() {
@@ -524,8 +767,7 @@
         titleEl.innerText = `籌碼輪動圖 (RRG) · 近 ${RRG_LOOKBACK} 日`;
         subtitleEl.innerText = '載入資料中...';
 
-        const codes = Object.keys(STOCK_NAMES);
-        Promise.all(codes.map((code) =>
+        Promise.all(STOCK_CODES.map((code) =>
             fetch(`./data/1d/${code}.json`, { cache: 'no-store' })
                 .then((r) => (r.ok ? r.json() : null))
                 .then((d) => {
@@ -622,7 +864,7 @@
 
     window.addEventListener('popstate', (event) => {
         const params = new URLSearchParams(window.location.search);
-        currentStockCode = (event.state && event.state.code) || params.get('code') || Object.keys(STOCK_NAMES)[0];
+        currentStockCode = (event.state && event.state.code) || params.get('code') || STOCK_CODES[0];
         currentTimeframe = (event.state && event.state.timeframe) || params.get('timeframe') || '60m';
         if (!TIMEFRAMES[currentTimeframe]) {
             currentTimeframe = '60m';
@@ -634,6 +876,30 @@
 
     document.getElementById('stock-search').addEventListener('input', (event) => {
         buildStockList(event.target.value);
+    });
+
+    sortable = Sortable.create(document.getElementById('stock-list'), {
+        disabled: true,
+        animation: 150,
+        onEnd: (evt) => {
+            const [moved] = editCodes.splice(evt.oldIndex, 1);
+            editCodes.splice(evt.newIndex, 0, moved);
+        }
+    });
+
+    document.getElementById('edit-toggle').addEventListener('click', () => {
+        if (editing) saveEditing();
+        else startEditing();
+    });
+
+    document.getElementById('edit-cancel').addEventListener('click', () => {
+        setEditStatus('');
+        setEditing(false);
+    });
+
+    document.getElementById('add-button').addEventListener('click', addEditCode);
+    document.getElementById('add-code').addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') addEditCode();
     });
 
     document.querySelectorAll('.timeframe-button').forEach((button) => {
@@ -866,9 +1132,8 @@
 
     function init() {
         const urlParams = new URLSearchParams(window.location.search);
-        const codes = Object.keys(STOCK_NAMES);
         const urlCode = urlParams.get('code');
-        currentStockCode = STOCK_NAMES[urlCode] !== undefined ? urlCode : codes[0];
+        currentStockCode = STOCK_CODES.includes(urlCode) ? urlCode : STOCK_CODES[0];
         currentTimeframe = urlParams.get('timeframe') || '60m';
         if (!TIMEFRAMES[currentTimeframe]) {
             currentTimeframe = '60m';
@@ -891,8 +1156,9 @@
             return r.json();
         })
         .then((stocks) => {
+            STOCK_CODES = stocks.map((s) => s.code);
             stocks.forEach((s) => { STOCK_NAMES[s.code] = s.name || s.code; });
-            if (!stocks.length) throw new Error('股票清單是空的，請在 config.py 的 TARGET_STOCKS 加入股票。');
+            if (!stocks.length) throw new Error('股票清單是空的，請在 watchlist.json 加入股票。');
             init();
         })
         .catch((err) => {
