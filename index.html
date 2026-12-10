@@ -606,6 +606,7 @@
                     <button class="indicator-chip" type="button" data-indicator="ma20">MA20</button>
                     <button class="indicator-chip" type="button" data-indicator="ma60">MA60</button>
                     <button class="indicator-chip" type="button" data-indicator="sar">SAR</button>
+                    <button class="indicator-chip" type="button" data-indicator="signals">訊號</button>
                 </div>
                 <div class="indicator-group">
                     <span class="indicator-label">副圖</span>
@@ -658,11 +659,15 @@
         { key: 'ma60', name: 'MA60', period: 60, color: '#38bdf8' }
     ];
     const SAR_COLOR = '#f5a623';
+    // 圖上訊號：SAR 翻轉點、大戶大買點（大戶差比 =（大戶買 − 大戶賣）÷ 主動單成交額）
+    // 門檻約取各週期前 5～10% 的 K 棒；60 分 K 單根成交額小、波動大，門檻較高
+    const BIG_BUY_DIFF_PCT = { daily: 20, hourly: 40 };
+    const SIGNAL_COLOR = '#facc15';
     const SUB_CHARTS = ['volume', 'kd', 'macd', 'rsi'];
     let chartPrefs = loadPrefs();
 
     function loadPrefs() {
-        const prefs = { ma5: true, ma20: true, ma60: true, sar: true, sub: 'volume' };
+        const prefs = { ma5: true, ma20: true, ma60: true, sar: true, signals: true, sub: 'volume' };
         try {
             Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY)) || {});
         } catch (e) { /* 無痕或封鎖儲存時用預設值 */ }
@@ -1075,7 +1080,7 @@
     document.querySelectorAll('.indicator-chip').forEach((button) => {
         const key = button.dataset.indicator;
         const ma = MA_LINES.find((m) => m.key === key);
-        button.style.setProperty('--dot', ma ? ma.color : SAR_COLOR);
+        button.style.setProperty('--dot', ma ? ma.color : key === 'signals' ? SIGNAL_COLOR : SAR_COLOR);
         button.addEventListener('click', () => setChartPref(key, !chartPrefs[key]));
     });
 
@@ -1195,6 +1200,42 @@
             result[i] = { value: sar, up };
         }
         return result;
+    }
+
+    // 每根 K 棒的訊號：flip 為 SAR 由空翻多 'up' / 由多翻空 'down'，bigBuy 為大戶差比達門檻
+    function findSignals(data, sar, thresholdPct) {
+        return data.timeline.map((_, i) => {
+            const flip = sar[i] && sar[i - 1] && sar[i].up !== sar[i - 1].up
+                ? (sar[i].up ? 'up' : 'down') : null;
+            const buy = data.big_buy && data.big_buy[i];
+            const sell = data.big_sell && data.big_sell[i];
+            const turnover = data.turnover && data.turnover[i];
+            const bigBuy = buy != null && sell != null && turnover > 0
+                && ((buy - sell) / turnover) * 100 >= thresholdPct;
+            return { flip, bigBuy };
+        });
+    }
+
+    // 訊號標記：翻多紅箭頭在 K 棒下方、翻空綠箭頭在上方、大戶大買黃色「大」標在上方
+    function buildSignalMarks(data, signals) {
+        const marks = [];
+        signals.forEach((s, i) => {
+            const x = data.timeline[i];
+            if (s.flip === 'up') {
+                marks.push({ coord: [x, data.low[i]], symbol: 'arrow', symbolSize: 10, symbolOffset: [0, 14], itemStyle: { color: UP_COLOR } });
+            } else if (s.flip === 'down') {
+                marks.push({ coord: [x, data.high[i]], symbol: 'arrow', symbolRotate: 180, symbolSize: 10, symbolOffset: [0, -14], itemStyle: { color: DOWN_COLOR } });
+            }
+            if (s.bigBuy) {
+                marks.push({
+                    coord: [x, data.high[i]], symbol: 'pin', symbolSize: 22,
+                    symbolOffset: [0, s.flip === 'down' ? -34 : -16],
+                    label: { show: true, formatter: '大', fontSize: 10, color: '#12121a' },
+                    itemStyle: { color: SIGNAL_COLOR }
+                });
+            }
+        });
+        return marks;
     }
 
     function calcMA(values, period) {
@@ -1361,6 +1402,7 @@
         const sub = buildSubChart(chartPrefs.sub, data);
 
         const isDaily = data.timeframe === '1d' || currentTimeframe === '1d';
+        const signals = findSignals(data, sar, isDaily ? BIG_BUY_DIFF_PCT.daily : BIG_BUY_DIFF_PCT.hourly);
 
         // 三格共用的時間軸，只有最下面一格顯示刻度文字
         const categoryAxis = (gridIndex, showLabel) => ({
@@ -1405,6 +1447,12 @@
             }
             if (chartPrefs.sar && sar[i]) {
                 rows.push(`SAR ${sar[i].value.toFixed(2)}（${sar[i].up ? '多' : '空'}）`);
+            }
+            if (chartPrefs.signals) {
+                const tags = [];
+                if (signals[i].flip) tags.push(signals[i].flip === 'up' ? 'SAR 翻多' : 'SAR 翻空');
+                if (signals[i].bigBuy) tags.push('大戶大買');
+                if (tags.length) rows.push(`訊號 <span style="color:${SIGNAL_COLOR}">${tags.join('、')}</span>`);
             }
             if (maLines.length) {
                 rows.push(maLines.map((m) => `<span style="color:${m.color}">${m.name} ${fmt2(m.values[i])}</span>`).join('　'));
@@ -1486,7 +1534,12 @@
                         color0: DOWN_COLOR,
                         borderColor: UP_COLOR,
                         borderColor0: DOWN_COLOR
-                    }
+                    },
+                    markPoint: chartPrefs.signals ? {
+                        silent: true,
+                        tooltip: { show: false },
+                        data: buildSignalMarks(data, signals)
+                    } : undefined
                 },
                 ...maLines.map((m) => ({
                     name: m.name,
