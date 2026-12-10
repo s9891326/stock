@@ -151,6 +151,20 @@
             white-space: nowrap;
         }
 
+        .stock-quote {
+            font-size: 12px;
+            font-weight: 600;
+            color: #a1a1b5;
+        }
+
+        .stock-quote.up {
+            color: #eb4d4b;
+        }
+
+        .stock-quote.down {
+            color: #2ecc71;
+        }
+
         .stock-badge {
             font-size: 10px;
             font-weight: 600;
@@ -517,6 +531,7 @@
     // 順序另存陣列：物件的數字鍵（如 "2330"）會被 JS 自動按數字排序
     let STOCK_CODES = [];
     const STOCK_NAMES = {};
+    const STOCK_QUOTES = {};  // 最新收盤價與漲跌幅（日K）
 
     // 編輯模式：透過 GitHub API 把新清單 commit 回 watchlist.json，觸發 Action 更新資料
     const GITHUB_REPO = 's9891326/stock';
@@ -573,10 +588,15 @@
             const item = document.createElement('div');
             item.className = `stock-item ${code === currentStockCode ? 'active' : ''}`;
             item.setAttribute('data-code', code);
+            const q = STOCK_QUOTES[code];
+            const quote = q ? `
+                    <span class="stock-quote ${q.change_pct > 0 ? 'up' : q.change_pct < 0 ? 'down' : ''}">
+                        ${q.close} ${q.change_pct > 0 ? '▲' : q.change_pct < 0 ? '▼' : ''}${Math.abs(q.change_pct).toFixed(2)}%
+                    </span>` : '';
             const info = `
                 <div class="stock-info">
                     <span class="stock-code">${code}</span>
-                    <span class="stock-name">${name}</span>
+                    <span class="stock-name">${name}</span>${quote}
                 </div>`;
 
             if (editing) {
@@ -989,6 +1009,40 @@
         });
     }
 
+    // 拋物線轉向指標 (Parabolic SAR, Wilder)：回傳每根 K 棒的 SAR 值與多空方向
+    function calcParabolicSar(high, low, step = 0.02, maxAf = 0.2) {
+        const n = high.length;
+        const result = new Array(n).fill(null);
+        if (n < 2) return result;
+
+        let up = high[1] + low[1] >= high[0] + low[0];
+        let sar = up ? low[0] : high[0];
+        let ep = up ? high[0] : low[0];
+        let af = step;
+
+        for (let i = 1; i < n; i++) {
+            sar += af * (ep - sar);
+            const prev2 = Math.max(i - 2, 0);
+            if (up) {
+                sar = Math.min(sar, low[i - 1], low[prev2]);
+                if (low[i] < sar) {
+                    up = false; sar = Math.max(ep, high[i]); ep = low[i]; af = step;
+                } else if (high[i] > ep) {
+                    ep = high[i]; af = Math.min(af + step, maxAf);
+                }
+            } else {
+                sar = Math.max(sar, high[i - 1], high[prev2]);
+                if (high[i] > sar) {
+                    up = true; sar = Math.min(ep, low[i]); ep = high[i]; af = step;
+                } else if (low[i] < ep) {
+                    ep = low[i]; af = Math.min(af + step, maxAf);
+                }
+            }
+            result[i] = { value: sar, up };
+        }
+        return result;
+    }
+
     function renderProfessionalChart(data, timeframeLabel) {
         const chartDom = document.getElementById('chart-container');
 
@@ -1014,6 +1068,12 @@
             }
         }));
 
+        // 多頭（點在 K 棒下方）紅、空頭（點在上方）綠
+        const sarData = calcParabolicSar(data.high, data.low).map((p) => (p ? {
+            value: Number(p.value.toFixed(2)),
+            itemStyle: { color: p.up ? '#eb4d4b' : '#2ecc71' }
+        } : '-'));
+
         const isDaily = data.timeframe === '1d' || currentTimeframe === '1d';
 
         const option = {
@@ -1029,7 +1089,7 @@
                 link: [{ xAxisIndex: 'all' }]
             },
             legend: {
-                data: [timeframeLabel, '大戶淨買賣力道'],
+                data: [timeframeLabel, 'SAR', '大戶淨買賣力道'],
                 textStyle: { color: '#ccc' },
                 bottom: 5
             },
@@ -1118,6 +1178,15 @@
                     }
                 },
                 {
+                    name: 'SAR',
+                    type: 'scatter',
+                    xAxisIndex: 0,
+                    yAxisIndex: 0,
+                    symbolSize: 4,
+                    itemStyle: { color: '#f5a623' },
+                    data: sarData
+                },
+                {
                     name: '大戶淨買賣力道',
                     type: 'bar',
                     xAxisIndex: 1,
@@ -1157,7 +1226,10 @@
         })
         .then((stocks) => {
             STOCK_CODES = stocks.map((s) => s.code);
-            stocks.forEach((s) => { STOCK_NAMES[s.code] = s.name || s.code; });
+            stocks.forEach((s) => {
+                STOCK_NAMES[s.code] = s.name || s.code;
+                if (s.close != null) STOCK_QUOTES[s.code] = { close: s.close, change_pct: s.change_pct };
+            });
             if (!stocks.length) throw new Error('股票清單是空的，請在 watchlist.json 加入股票。');
             init();
         })

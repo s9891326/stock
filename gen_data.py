@@ -7,7 +7,9 @@ import shioaji as sj
 
 from config import *
 
-LOOKBACK_DAYS = 60
+LOOKBACK_DAYS = 60  # 逐筆 tick 期間：大戶力道與 60 分 K
+# 日 K 歷史期間（1 分 K 聚合，比 tick 省流量）；需 < 365 天，避免 "MM/DD" 標籤跨年重複
+HISTORY_DAYS = 360
 BIG_ORDER_VALUE = 5_000_000  # 單筆主動單(掃單還原後)成交金額 >= 500 萬視為大戶單
 TW_TZ = datetime.timezone(datetime.timedelta(hours=8))  # CI 主機為 UTC，更新時間需轉台灣時間
 
@@ -19,7 +21,9 @@ def merge_payload(old, new):
     merged = dict(new)
     for k, v in new.items():
         if isinstance(v, list):
-            merged[k] = [old[k][i] for i in keep] + v
+            # 舊檔缺少的新欄位（如 volume）補 null，等下次完整重建補齊
+            old_col = old.get(k, [None] * len(old["timeline"]))
+            merged[k] = [old_col[i] for i in keep] + v
     return merged
 
 
@@ -43,7 +47,12 @@ def write_manifest(codes):
     for code in codes:
         payload = load_payload(code, "1d")
         if payload:
-            stocks.append({"code": code, "name": payload.get("name", "")})
+            item = {"code": code, "name": payload.get("name", "")}
+            close = payload["close"]
+            if len(close) >= 2 and close[-2]:
+                item["close"] = close[-1]
+                item["change_pct"] = round((close[-1] / close[-2] - 1) * 100, 2)
+            stocks.append(item)
     with open("data/stocks.json", "w", encoding="utf-8") as f:
         json.dump(stocks, f, ensure_ascii=False)
 
@@ -68,11 +77,17 @@ def build_chart_payload(code, contract, df, timeframe):
         "high": df["high"].tolist(),
         "low": df["low"].tolist(),
         "close": df["close"].tolist(),
-        "force": df["force"].tolist(),
-        "big_buy": df["big_buy"].tolist(),
-        "big_sell": df["big_sell"].tolist(),
-        "turnover": df["turnover"].tolist(),
+        "volume": df["volume"].astype(int).tolist(),
+        # 早於 tick 期間的日 K 無大戶資料，輸出 null
+        "force": nullable_ints(df["force"]),
+        "big_buy": nullable_ints(df["big_buy"]),
+        "big_sell": nullable_ints(df["big_sell"]),
+        "turnover": nullable_ints(df["turnover"]),
     }
+
+
+def nullable_ints(series):
+    return [None if pd.isna(v) else int(v) for v in series]
 
 
 def save_chart_payload(code, timeframe, payload):
@@ -88,6 +103,7 @@ def aggregate_timeframe(df_price, df_force, rule):
         "high": ("price", "max"),
         "low": ("price", "min"),
         "close": ("price", "last"),
+        "volume": ("volume", "sum"),
     }
     df = df_price.resample(rule).agg(**ohlc_agg).dropna(subset=["open"])
     force = df_force["force"].resample(rule).sum()
@@ -97,6 +113,29 @@ def aggregate_timeframe(df_price, df_force, rule):
         agg = df_force[col].resample(rule).sum()
         df[col] = agg.reindex(df.index).fillna(0).round().astype("int64")
     return df
+
+
+def fetch_daily_history(api, contract, start, end):
+    """以 1 分 K 聚合出 [start, end] 的日 K（開高低收量），供 tick 期間之前的歷史使用。"""
+    kbars = api.kbars(
+        contract=contract, start=start.strftime("%Y-%m-%d"), end=end.strftime("%Y-%m-%d")
+    )
+    df = pd.DataFrame({**kbars})
+    if df.empty:
+        return df
+    df["ts"] = pd.to_datetime(df["ts"])
+    return (
+        df.set_index("ts")
+        .resample("1D")
+        .agg(open=("Open", "first"), high=("High", "max"), low=("Low", "min"),
+             close=("Close", "last"), volume=("Volume", "sum"))
+        .dropna(subset=["open"])
+    )
+
+
+def quota_exhausted(api):
+    """shioaji 每日流量用完後，查詢會回傳空資料，抓到一半的股票不可寫檔。"""
+    return api.usage().remaining_bytes <= 0
 
 
 # =======================================================
@@ -147,7 +186,7 @@ def main():
 
                         # K 線管線:保留全部 tick(含開收盤集合競價),
                         # 不重排順序,確保開盤價/收盤價正確
-                        all_price_dfs.append(df_raw[["datetime", "price"]])
+                        all_price_dfs.append(df_raw[["datetime", "price", "volume"]])
 
                         # 力道管線:剔除開盤與收盤集合競價(無法判斷主動買賣方向)
                         is_opening_auction = (
@@ -236,6 +275,19 @@ def main():
                 except Exception as e:
                     print(f"跳過 {date_str} 異常交易日: {e}")
 
+            # 完整重建時，補上 tick 期間之前的日 K 歷史
+            df_history = None
+            if not incremental:
+                df_history = fetch_daily_history(
+                    api, contract,
+                    end_date - datetime.timedelta(days=HISTORY_DAYS),
+                    full_start - datetime.timedelta(days=1),
+                )
+
+            if quota_exhausted(api):
+                print(f"[中止] shioaji 今日流量已用完，{code} 及之後的股票保留原資料。")
+                break
+
             if not all_price_dfs:
                 print(f"[提示] {code} 追蹤時段內無有效 Tick 明細。")
                 continue
@@ -250,6 +302,9 @@ def main():
 
             # 日 K:K 線含集合競價價格(開收盤價正確),力道為當日大戶單淨值
             df_1d = aggregate_timeframe(df_price, df_force, "1D")
+            if df_history is not None and not df_history.empty:
+                df_history = df_history[df_history.index < df_1d.index[0]]
+                df_1d = pd.concat([df_history, df_1d])
 
             result_60m = build_chart_payload(code, contract, df_60m, "60m")
             result_1d = build_chart_payload(code, contract, df_1d, "1d")
