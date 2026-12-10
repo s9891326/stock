@@ -2,6 +2,4 @@
 # shioaji 在 Linux 上 PyPI 只提供 1.5.7 以後的版本，故不鎖 1.5.4
 shioaji>=1.5.7,<1.6
 pandas>=2.2,<3
-numpy        # draw_chart.py
-matplotlib   # draw_chart.py
 requests     # utils/line_notify.py

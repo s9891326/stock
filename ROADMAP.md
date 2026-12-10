@@ -43,6 +43,6 @@
 ## 第四階段：回測與整理
 
 - ⬜ **11. 回測結果上網頁**：`backtest.py` 輸出大戶力道 / SAR 訊號的勝率與報酬（JSON），網頁新增「回測」分頁。
-- ⬜ **12. 清理舊資料路徑**：`gen_data.py` 仍輸出 `data/{code}.json`，只為相容舊的 `main.py` / `draw_chart.py`。確認不再使用後移除，減少重複資料。
+- ✅ **12. 清理舊資料路徑**：`gen_data.py` 不再輸出 `data/{code}.json`，刪除舊檔與只讀這份資料的 `main.py` / `draw_chart.py`，requirements 移除 numpy / matplotlib。
 - ⬜ **13. 前端拆檔**：`index.html` 已超過 1200 行，將 JS 拆成 `app.js` / `indicators.js`（並同步更新 workflow 的 Build Site 複製步驟與 push 觸發路徑）。
 - ⬜ **14. 資料狀態燈號**：「資料就緒」改依 `updated_at` 判斷，資料過舊時改為黃燈並顯示提示。

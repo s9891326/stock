@@ -317,10 +317,6 @@ def main():
 
             save_chart_payload(code, "60m", result_60m)
             save_chart_payload(code, "1d", result_1d)
-
-            # 保留舊路徑,讓既有 main.py / draw_chart.py 暫時仍可讀取 60 分 K。
-            with open(f"data/{code}.json", "w", encoding="utf-8") as f:
-                json.dump(result_60m, f, ensure_ascii=False)
             print(
                 f"[成功] {code} 清洗完成!已輸出 60分K {len(df_60m)} 根、日K {len(df_1d)} 根。"
             )

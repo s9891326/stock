@@ -12,5 +12,4 @@ PERSON_ID = os.getenv("PERSON_ID", "PERSON_ID")
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "watchlist.json"), encoding="utf-8") as f:
     TARGET_STOCKS = json.load(f)
 BIG_ORDER_THRESHOLD = 500000  # 50 萬台幣
-LOOKBACK_DAYS = 15
 EXCLUDE_OPENING_TICK = True  # 排除 09:00:00 的集合競價開盤量
