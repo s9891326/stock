@@ -369,9 +369,88 @@
         }
 
         .timeframe-button.active,
-        .view-button.active {
+        .view-button.active,
+        .sub-button.active {
             color: #fff;
             background: #3b82f6;
+        }
+
+        /* 指標列：主圖疊加指標開關 + 副圖切換 */
+        .indicator-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px 24px;
+            margin: -8px 0 12px;
+            flex-shrink: 0;
+        }
+
+        .indicator-group {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .indicator-label {
+            font-size: 12px;
+            color: #8a8a9e;
+            margin-right: 4px;
+        }
+
+        .indicator-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            height: 28px;
+            padding: 0 10px;
+            border: 1px solid #2d2d3d;
+            border-radius: 6px;
+            background: transparent;
+            color: #6a6a80;
+            font: inherit;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .indicator-chip::before {
+            content: '';
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--dot);
+            opacity: 0.3;
+        }
+
+        .indicator-chip.active {
+            color: #e1e1e6;
+            background: #1c1c28;
+        }
+
+        .indicator-chip.active::before {
+            opacity: 1;
+        }
+
+        .sub-toggle {
+            display: inline-flex;
+            padding: 3px;
+            background: #1c1c28;
+            border: 1px solid #2d2d3d;
+            border-radius: 8px;
+            gap: 3px;
+        }
+
+        .sub-button {
+            border: 0;
+            height: 24px;
+            padding: 0 12px;
+            border-radius: 6px;
+            background: transparent;
+            color: #a1a1b5;
+            font: inherit;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
         }
 
         .status-badge {
@@ -406,7 +485,7 @@
         #chart-container {
             width: 100%;
             flex: 1;
-            min-height: 500px;
+            min-height: 640px;
         }
 
         #error-msg {
@@ -520,6 +599,24 @@
                     </div>
                 </div>
             </div>
+            <div class="indicator-bar" id="indicator-bar">
+                <div class="indicator-group">
+                    <span class="indicator-label">主圖</span>
+                    <button class="indicator-chip" type="button" data-indicator="ma5">MA5</button>
+                    <button class="indicator-chip" type="button" data-indicator="ma20">MA20</button>
+                    <button class="indicator-chip" type="button" data-indicator="ma60">MA60</button>
+                    <button class="indicator-chip" type="button" data-indicator="sar">SAR</button>
+                </div>
+                <div class="indicator-group">
+                    <span class="indicator-label">副圖</span>
+                    <div class="sub-toggle" aria-label="切換副圖指標">
+                        <button class="sub-button" type="button" data-sub="volume">成交量</button>
+                        <button class="sub-button" type="button" data-sub="kd">KD</button>
+                        <button class="sub-button" type="button" data-sub="macd">MACD</button>
+                        <button class="sub-button" type="button" data-sub="rsi">RSI</button>
+                    </div>
+                </div>
+            </div>
             <div id="chart-container"></div>
             <div id="error-msg"></div>
         </section>
@@ -551,6 +648,48 @@
     let currentTimeframe = '60m';
     let currentView = 'kline';
     let myChart = null;
+    let lastChart = null;  // 最近一次畫的 K 線資料，切換指標時直接重畫不重抓
+
+    // 指標顯示偏好（存在這個瀏覽器）
+    const PREFS_KEY = 'chart_prefs';
+    const MA_LINES = [
+        { key: 'ma5', name: 'MA5', period: 5, color: '#f5d76e' },
+        { key: 'ma20', name: 'MA20', period: 20, color: '#c084fc' },
+        { key: 'ma60', name: 'MA60', period: 60, color: '#38bdf8' }
+    ];
+    const SAR_COLOR = '#f5a623';
+    const SUB_CHARTS = ['volume', 'kd', 'macd', 'rsi'];
+    let chartPrefs = loadPrefs();
+
+    function loadPrefs() {
+        const prefs = { ma5: true, ma20: true, ma60: true, sar: true, sub: 'volume' };
+        try {
+            Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY)) || {});
+        } catch (e) { /* 無痕或封鎖儲存時用預設值 */ }
+        if (!SUB_CHARTS.includes(prefs.sub)) prefs.sub = 'volume';
+        return prefs;
+    }
+
+    function setChartPref(key, value) {
+        chartPrefs[key] = value;
+        try {
+            localStorage.setItem(PREFS_KEY, JSON.stringify(chartPrefs));
+        } catch (e) { /* 存不了就只在這次瀏覽有效 */ }
+        updateIndicatorButtons();
+        if (currentView !== 'kline' || !lastChart) return;
+        const zoom = (myChart.getOption().dataZoom || [])[0];
+        renderProfessionalChart(lastChart.data, lastChart.label);
+        if (zoom) myChart.dispatchAction({ type: 'dataZoom', start: zoom.start, end: zoom.end });
+    }
+
+    function updateIndicatorButtons() {
+        document.querySelectorAll('.indicator-chip').forEach((button) => {
+            button.classList.toggle('active', !!chartPrefs[button.dataset.indicator]);
+        });
+        document.querySelectorAll('.sub-button').forEach((button) => {
+            button.classList.toggle('active', button.dataset.sub === chartPrefs.sub);
+        });
+    }
 
     // 籌碼輪動 (RRG) 參數
     const RRG_LOOKBACK = 5;      // 近 5 個交易日彙總
@@ -771,6 +910,7 @@
             button.classList.toggle('active', button.dataset.view === view);
         });
         document.querySelector('.timeframe-toggle').style.display = view === 'rrg' ? 'none' : '';
+        document.getElementById('indicator-bar').style.display = view === 'rrg' ? 'none' : '';
         if (view === 'rrg') {
             loadRrgData();
         } else {
@@ -859,6 +999,7 @@
                 titleEl.innerText = `${finalDisplayName} ${finalTimeframeLabel}`;
                 const updated = data.updated_at ? ` | 更新：${data.updated_at}` : '';
                 subtitleEl.innerText = `共 ${data.timeline.length} 根 K 線 | 大戶力道單位：張${updated}`;
+                lastChart = { data, label: finalTimeframeLabel };
                 renderProfessionalChart(data, finalTimeframeLabel);
                 if (zoom) {
                     myChart.dispatchAction({ type: 'dataZoom', start: zoom.start, end: zoom.end });
@@ -869,6 +1010,7 @@
                 errorEl.innerText = `載入失敗：${err.message}`;
                 errorEl.style.display = 'block';
                 subtitleEl.innerText = '資料載入失敗';
+                lastChart = null;
                 if (myChart) {
                     myChart.clear();
                 }
@@ -929,6 +1071,18 @@
     document.querySelectorAll('.view-button').forEach((button) => {
         button.addEventListener('click', () => switchView(button.dataset.view));
     });
+
+    document.querySelectorAll('.indicator-chip').forEach((button) => {
+        const key = button.dataset.indicator;
+        const ma = MA_LINES.find((m) => m.key === key);
+        button.style.setProperty('--dot', ma ? ma.color : SAR_COLOR);
+        button.addEventListener('click', () => setChartPref(key, !chartPrefs[key]));
+    });
+
+    document.querySelectorAll('.sub-button').forEach((button) => {
+        button.addEventListener('click', () => setChartPref('sub', button.dataset.sub));
+    });
+    updateIndicatorButtons();
 
     function renderRrgChart(points) {
         const chartDom = document.getElementById('chart-container');
@@ -1043,6 +1197,133 @@
         return result;
     }
 
+    function calcMA(values, period) {
+        let sum = 0;
+        return values.map((v, i) => {
+            sum += v;
+            if (i >= period) sum -= values[i - period];
+            return i >= period - 1 ? sum / period : null;
+        });
+    }
+
+    function calcEMA(values, period) {
+        const k = 2 / (period + 1);
+        let ema = null;
+        return values.map((v) => (ema = ema === null ? v : ema + k * (v - ema)));
+    }
+
+    // KD(9,3,3)：K、D 起始值 50
+    function calcKD(high, low, close, period = 9) {
+        let k = 50, d = 50;
+        const K = [], D = [];
+        close.forEach((c, i) => {
+            const from = Math.max(0, i - period + 1);
+            const hh = Math.max(...high.slice(from, i + 1));
+            const ll = Math.min(...low.slice(from, i + 1));
+            const rsv = hh === ll ? k : ((c - ll) / (hh - ll)) * 100;
+            k = (2 * k + rsv) / 3;
+            d = (2 * d + k) / 3;
+            K.push(k);
+            D.push(d);
+        });
+        return { K, D };
+    }
+
+    // MACD(12,26,9)：OSC = DIF − DEA
+    function calcMACD(close, fast = 12, slow = 26, signal = 9) {
+        const emaFast = calcEMA(close, fast);
+        const emaSlow = calcEMA(close, slow);
+        const dif = close.map((_, i) => emaFast[i] - emaSlow[i]);
+        const dea = calcEMA(dif, signal);
+        return { dif, dea, osc: dif.map((v, i) => v - dea[i]) };
+    }
+
+    // RSI（Wilder 平滑）
+    function calcRSI(close, period) {
+        let gain = 0, loss = 0;
+        return close.map((c, i) => {
+            if (i === 0) return null;
+            const change = c - close[i - 1];
+            const g = Math.max(change, 0), l = Math.max(-change, 0);
+            if (i <= period) {
+                gain += g / period;
+                loss += l / period;
+                if (i < period) return null;
+            } else {
+                gain = (gain * (period - 1) + g) / period;
+                loss = (loss * (period - 1) + l) / period;
+            }
+            return gain + loss === 0 ? 50 : (100 * gain) / (gain + loss);
+        });
+    }
+
+    const UP_COLOR = '#eb4d4b';
+    const DOWN_COLOR = '#2ecc71';
+    const round2 = (v) => (v == null ? '-' : Number(v.toFixed(2)));
+    const fmt2 = (v) => (v == null ? '-' : v.toFixed(2));
+    const kFormatter = (val) => (Math.abs(val) >= 1000 ? `${val / 1000}K` : val);
+    const money = (v) => (v >= 1e8 ? `${(v / 1e8).toFixed(2)} 億` : `${Math.round(v / 1e4)} 萬`);
+
+    // 副圖：回傳軸名稱、series 與提示框文字
+    function buildSubChart(type, data) {
+        const line = (name, values, color, extra = {}) => ({
+            name, type: 'line', xAxisIndex: 2, yAxisIndex: 2, symbol: 'none',
+            data: values.map(round2), lineStyle: { width: 1.2, color }, itemStyle: { color }, ...extra
+        });
+        const guides = (a, b) => ({
+            markLine: {
+                silent: true, symbol: 'none', label: { show: false },
+                lineStyle: { color: '#444', type: 'dashed' }, data: [{ yAxis: a }, { yAxis: b }]
+            }
+        });
+
+        if (type === 'kd') {
+            const { K, D } = calcKD(data.high, data.low, data.close);
+            return {
+                name: 'KD(9)', min: 0, max: 100,
+                series: [line('K', K, '#f5d76e', guides(20, 80)), line('D', D, '#c084fc')],
+                tooltip: (i) => `K ${fmt2(K[i])}　D ${fmt2(D[i])}`
+            };
+        }
+        if (type === 'macd') {
+            const { dif, dea, osc } = calcMACD(data.close);
+            return {
+                name: 'MACD',
+                series: [
+                    {
+                        name: 'OSC', type: 'bar', xAxisIndex: 2, yAxisIndex: 2,
+                        data: osc.map((v) => ({ value: round2(v), itemStyle: { color: v >= 0 ? UP_COLOR : DOWN_COLOR } }))
+                    },
+                    line('DIF', dif, '#f5d76e'),
+                    line('DEA', dea, '#38bdf8')
+                ],
+                tooltip: (i) => `DIF ${fmt2(dif[i])}　DEA ${fmt2(dea[i])}　OSC ${fmt2(osc[i])}`
+            };
+        }
+        if (type === 'rsi') {
+            const rsi6 = calcRSI(data.close, 6);
+            const rsi12 = calcRSI(data.close, 12);
+            return {
+                name: 'RSI', min: 0, max: 100,
+                series: [line('RSI6', rsi6, '#f5d76e', guides(30, 70)), line('RSI12', rsi12, '#c084fc')],
+                tooltip: (i) => `RSI6 ${fmt2(rsi6[i])}　RSI12 ${fmt2(rsi12[i])}`
+            };
+        }
+        // 成交量：舊格式資料檔沒有 volume，等完整重建補齊
+        const volume = Array.isArray(data.volume) ? data.volume : [];
+        const hasVolume = volume.some((v) => v != null);
+        return {
+            name: hasVolume ? '成交量(張)' : '成交量(尚無資料)',
+            series: [{
+                name: '成交量', type: 'bar', xAxisIndex: 2, yAxisIndex: 2,
+                data: volume.map((v, i) => ({
+                    value: v, itemStyle: { color: data.close[i] >= data.open[i] ? UP_COLOR : DOWN_COLOR }
+                }))
+            }],
+            tooltip: (i) => (volume[i] == null ? '成交量 -' : `成交量 ${volume[i].toLocaleString()} 張`)
+        };
+    }
+
     function renderProfessionalChart(data, timeframeLabel) {
         const chartDom = document.getElementById('chart-container');
 
@@ -1063,88 +1344,110 @@
         const barData = data.force.map((val) => ({
             value: val,
             itemStyle: {
-                color: val >= 0 ? '#eb4d4b' : '#2ecc71',
-                borderColor: val >= 0 ? '#eb4d4b' : '#2ecc71'
+                color: val >= 0 ? UP_COLOR : DOWN_COLOR,
+                borderColor: val >= 0 ? UP_COLOR : DOWN_COLOR
             }
         }));
 
+        const sar = calcParabolicSar(data.high, data.low);
         // 多頭（點在 K 棒下方）紅、空頭（點在上方）綠
-        const sarData = calcParabolicSar(data.high, data.low).map((p) => (p ? {
+        const sarData = sar.map((p) => (p ? {
             value: Number(p.value.toFixed(2)),
-            itemStyle: { color: p.up ? '#eb4d4b' : '#2ecc71' }
+            itemStyle: { color: p.up ? UP_COLOR : DOWN_COLOR }
         } : '-'));
 
+        const maLines = MA_LINES.filter((m) => chartPrefs[m.key])
+            .map((m) => ({ ...m, values: calcMA(data.close, m.period) }));
+        const sub = buildSubChart(chartPrefs.sub, data);
+
         const isDaily = data.timeframe === '1d' || currentTimeframe === '1d';
+
+        // 三格共用的時間軸，只有最下面一格顯示刻度文字
+        const categoryAxis = (gridIndex, showLabel) => ({
+            type: 'category',
+            data: data.timeline,
+            gridIndex,
+            scale: true,
+            boundaryGap: true,
+            axisLine: { lineStyle: { color: '#3a3a42' } },
+            axisLabel: showLabel ? {
+                show: true,
+                interval: isDaily ? 'auto' : 0,
+                formatter: function (value) {
+                    if (isDaily) return value;
+                    return value && value.includes('09:00') ? value.split(' ')[0] : '';
+                },
+                color: '#888',
+                fontSize: 11
+            } : { show: false },
+            axisTick: showLabel ? {
+                show: true,
+                interval: function (_, value) {
+                    return isDaily || (value && value.includes('09:00'));
+                },
+                lineStyle: { color: '#4a4a55' }
+            } : { show: false }
+        });
+
+        const tooltipFormatter = (params) => {
+            const i = params[0].dataIndex;
+            const close = data.close[i];
+            const prev = i > 0 ? data.close[i - 1] : null;
+            const rows = [
+                `<b>${data.timeline[i]}</b>`,
+                `開 ${data.open[i]}　高 ${data.high[i]}　低 ${data.low[i]}　收 ${close}`
+            ];
+            if (prev) {
+                const change = close - prev;
+                const sign = change > 0 ? '+' : '';
+                const color = change > 0 ? UP_COLOR : change < 0 ? DOWN_COLOR : '#ccc';
+                rows.push(`漲跌 <span style="color:${color}">${sign}${change.toFixed(2)} (${sign}${((change / prev) * 100).toFixed(2)}%)</span>`);
+            }
+            if (chartPrefs.sar && sar[i]) {
+                rows.push(`SAR ${sar[i].value.toFixed(2)}（${sar[i].up ? '多' : '空'}）`);
+            }
+            if (maLines.length) {
+                rows.push(maLines.map((m) => `<span style="color:${m.color}">${m.name} ${fmt2(m.values[i])}</span>`).join('　'));
+            }
+            const buy = data.big_buy && data.big_buy[i];
+            const sell = data.big_sell && data.big_sell[i];
+            if (buy != null && sell != null) {
+                rows.push(`大戶買進 <span style="color:${UP_COLOR}">${money(buy)}</span>　賣出 <span style="color:${DOWN_COLOR}">${money(sell)}</span>`);
+            }
+            rows.push(data.force[i] == null ? '大戶力道 無資料' : `大戶淨力道 ${data.force[i].toLocaleString()} 張`);
+            rows.push(sub.tooltip(i));
+            return rows.join('<br/>');
+        };
 
         const option = {
             backgroundColor: '#12121a',
             tooltip: {
                 trigger: 'axis',
+                confine: true,
                 axisPointer: { type: 'cross', lineStyle: { color: '#888', width: 1, type: 'dashed' } },
                 backgroundColor: 'rgba(30, 30, 40, 0.92)',
                 borderColor: '#444',
-                textStyle: { color: '#fff' }
+                textStyle: { color: '#fff', fontSize: 12 },
+                formatter: tooltipFormatter
             },
             axisPointer: {
                 link: [{ xAxisIndex: 'all' }]
             },
-            legend: {
-                data: [timeframeLabel, 'SAR', '大戶淨買賣力道'],
-                textStyle: { color: '#ccc' },
-                bottom: 5
-            },
             grid: [
-                { left: '5%', right: '5%', height: '46%', top: '8%' },
-                { left: '5%', right: '5%', top: '62%', height: '20%', bottom: '18%' }
+                { left: '5%', right: '5%', top: '4%', height: '48%' },
+                { left: '5%', right: '5%', top: '57%', height: '13%' },
+                { left: '5%', right: '5%', top: '75%', height: '13%' }
             ],
             dataZoom: [
-                { type: 'inside', xAxisIndex: [0, 1], start: 0, end: 100 },
-                { type: 'slider', xAxisIndex: [0, 1], bottom: 38, height: 18, borderColor: '#2d2d3d', fillerColor: 'rgba(59, 130, 246, 0.18)', textStyle: { color: '#8a8a9e' } }
+                { type: 'inside', xAxisIndex: [0, 1, 2], start: 0, end: 100 },
+                { type: 'slider', xAxisIndex: [0, 1, 2], bottom: 8, height: 18, borderColor: '#2d2d3d', fillerColor: 'rgba(59, 130, 246, 0.18)', textStyle: { color: '#8a8a9e' } }
             ],
-            xAxis: [
-                {
-                    type: 'category',
-                    data: data.timeline,
-                    gridIndex: 0,
-                    scale: true,
-                    boundaryGap: true,
-                    axisLine: { lineStyle: { color: '#3a3a42' } },
-                    axisLabel: { show: false },
-                    axisTick: { show: false }
-                },
-                {
-                    type: 'category',
-                    data: data.timeline,
-                    gridIndex: 1,
-                    scale: true,
-                    boundaryGap: true,
-                    axisLine: { lineStyle: { color: '#3a3a42' } },
-                    axisLabel: {
-                        show: true,
-                        interval: isDaily ? 'auto' : 0,
-                        formatter: function (value) {
-                            if (isDaily) return value;
-                            return value && value.includes('09:00') ? value.split(' ')[0] : '';
-                        },
-                        color: '#888',
-                        fontSize: 11
-                    },
-                    axisTick: {
-                        show: true,
-                        interval: function (_, value) {
-                            return isDaily || (value && value.includes('09:00'));
-                        },
-                        lineStyle: { color: '#4a4a55' }
-                    }
-                }
-            ],
+            xAxis: [categoryAxis(0, false), categoryAxis(1, false), categoryAxis(2, true)],
             yAxis: [
                 {
                     type: 'value',
                     scale: true,
                     gridIndex: 0,
-                    name: '價格',
-                    nameTextStyle: { color: '#aaa' },
                     axisLabel: { color: '#aaa' },
                     splitLine: { lineStyle: { color: '#222' } },
                     splitArea: { show: true, areaStyle: { color: ['#14141e', '#12121a'] } }
@@ -1152,14 +1455,22 @@
                 {
                     type: 'value',
                     gridIndex: 1,
-                    name: '力道(張)',
-                    nameTextStyle: { color: '#aaa' },
-                    axisLabel: {
-                        color: '#aaa',
-                        formatter: function (val) {
-                            return Math.abs(val) >= 1000 ? `${val / 1000}K` : val;
-                        }
-                    },
+                    name: '大戶力道(張)',
+                    splitNumber: 2,
+                    nameTextStyle: { color: '#aaa', align: 'left' },
+                    axisLabel: { color: '#aaa', formatter: kFormatter },
+                    splitLine: { lineStyle: { color: '#222' } }
+                },
+                {
+                    type: 'value',
+                    gridIndex: 2,
+                    name: sub.name,
+                    min: sub.min,
+                    max: sub.max,
+                    scale: sub.min == null,
+                    splitNumber: 2,
+                    nameTextStyle: { color: '#aaa', align: 'left' },
+                    axisLabel: { color: '#aaa', formatter: kFormatter },
                     splitLine: { lineStyle: { color: '#222' } }
                 }
             ],
@@ -1171,28 +1482,39 @@
                     yAxisIndex: 0,
                     data: candlestickData,
                     itemStyle: {
-                        color: '#eb4d4b',
-                        color0: '#2ecc71',
-                        borderColor: '#eb4d4b',
-                        borderColor0: '#2ecc71'
+                        color: UP_COLOR,
+                        color0: DOWN_COLOR,
+                        borderColor: UP_COLOR,
+                        borderColor0: DOWN_COLOR
                     }
                 },
-                {
+                ...maLines.map((m) => ({
+                    name: m.name,
+                    type: 'line',
+                    xAxisIndex: 0,
+                    yAxisIndex: 0,
+                    symbol: 'none',
+                    data: m.values.map(round2),
+                    lineStyle: { width: 1, color: m.color },
+                    itemStyle: { color: m.color }
+                })),
+                ...(chartPrefs.sar ? [{
                     name: 'SAR',
                     type: 'scatter',
                     xAxisIndex: 0,
                     yAxisIndex: 0,
                     symbolSize: 4,
-                    itemStyle: { color: '#f5a623' },
+                    itemStyle: { color: SAR_COLOR },
                     data: sarData
-                },
+                }] : []),
                 {
                     name: '大戶淨買賣力道',
                     type: 'bar',
                     xAxisIndex: 1,
                     yAxisIndex: 1,
                     data: barData
-                }
+                },
+                ...sub.series
             ]
         };
 
