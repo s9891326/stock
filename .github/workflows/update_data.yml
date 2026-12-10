@@ -7,7 +7,7 @@ on:
 #   push:
 #     branches: master
 #     # 改觀測名單（網頁編輯會 commit watchlist.json）或前端後立即更新；新股票會自動回補歷史
-#     paths: [watchlist.json, config.py, gen_data.py, index.html]
+#     paths: [watchlist.json, config.py, gen_data.py, backtest.py, index.html, app.js, indicators.js]
   workflow_dispatch:
     inputs:
       mode:
@@ -75,7 +75,7 @@ jobs:
     - name: Build Site
       run: |
         mkdir _site
-        cp index.html _site/
+        cp index.html app.js indicators.js _site/
         cp -r data _site/data
 
     - uses: actions/upload-pages-artifact@v3
