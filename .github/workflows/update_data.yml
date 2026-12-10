@@ -1,16 +1,20 @@
 name: Update Stock Data and Deploy Pages
 
 on:
-  schedule:
-    # 盤中：UTC 01:00-05:00 = 台灣 09:00-13:00，每小時一次（GitHub 排程可能延遲）
-    - cron: '7 1-5 * * 1-5'
-    # 盤後：UTC 06:15 = 台灣 14:15，完整重建並 commit 回 repo 作為隔日基準
-    - cron: '15 6 * * 1-5'
+  # 排程改由外部 cron 服務呼叫 workflow_dispatch（GitHub 內建 schedule 會延遲數小時或跳過）：
+  #   盤中：台灣 09:07-13:07 每小時，inputs.mode=today
+  #   盤後：台灣 14:15，inputs.mode=full（完整重建並 commit 回 repo 作為隔日基準）
   push:
     branches: master
     # 改觀測名單（網頁編輯會 commit watchlist.json）或前端後立即更新；新股票會自動回補歷史
     paths: [watchlist.json, config.py, gen_data.py, index.html]
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'full = 完整重建並 commit；today = 只抓今天'
+        type: choice
+        options: [full, today]
+        default: full
 
 permissions:
   contents: write
@@ -28,8 +32,8 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     env:
-      # 盤中排程只抓今天並合併；盤後排程與手動觸發則完整重建並 commit
-      FULL_REBUILD: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '15 6 * * 1-5' }}
+      # 手動 / 外部觸發依 inputs.mode 決定；push 只抓今天並合併
+      FULL_REBUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'full' }}
     steps:
     - name: Checkout Repository
       uses: actions/checkout@v4
