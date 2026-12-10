@@ -45,4 +45,4 @@
 - ⬜ **11. 回測結果上網頁**：`backtest.py` 輸出大戶力道 / SAR 訊號的勝率與報酬（JSON），網頁新增「回測」分頁。
 - ✅ **12. 清理舊資料路徑**：`gen_data.py` 不再輸出 `data/{code}.json`，刪除舊檔與只讀這份資料的 `main.py` / `draw_chart.py`，requirements 移除 numpy / matplotlib。
 - ⬜ **13. 前端拆檔**：`index.html` 已超過 1200 行，將 JS 拆成 `app.js` / `indicators.js`（並同步更新 workflow 的 Build Site 複製步驟與 push 觸發路徑）。
-- ⬜ **14. 資料狀態燈號**：「資料就緒」改依 `updated_at` 判斷，資料過舊時改為黃燈並顯示提示。
+- ✅ **14. 資料狀態燈號**：依 `updated_at` 判斷，早於最近一次排程（週一～五 09:07～13:07 每小時、14:15，各留 30 分鐘跑完）就改為黃燈「資料可能過舊」，滑鼠移上去顯示最後更新與應更新的時間。未處理國定假日，假日盤中可能誤顯黃燈。

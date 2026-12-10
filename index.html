@@ -476,6 +476,18 @@
             animation: pulse 2s infinite;
         }
 
+        .status-badge.stale {
+            color: #f59e0b;
+            background: rgba(245, 158, 11, 0.08);
+            border-color: rgba(245, 158, 11, 0.25);
+        }
+
+        .status-badge.stale .status-dot {
+            background-color: #f59e0b;
+            box-shadow: 0 0 8px #f59e0b;
+            animation: none;
+        }
+
         @keyframes pulse {
             0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
             70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
@@ -593,9 +605,9 @@
                         <button class="timeframe-button active" type="button" data-timeframe="60m">60分</button>
                         <button class="timeframe-button" type="button" data-timeframe="1d">日K</button>
                     </div>
-                    <div class="status-badge">
+                    <div class="status-badge" id="status-badge">
                         <span class="status-dot"></span>
-                        <span>資料就緒</span>
+                        <span id="status-text">資料就緒</span>
                     </div>
                 </div>
             </div>
@@ -972,6 +984,50 @@
         return `./data/${TIMEFRAMES[timeframe].path}/${code}.json`;
     }
 
+    // 資料狀態燈號：updated_at 早於最近一次排程更新就顯示黃燈
+    // 外部排程（台灣時間，週一～五）：盤中每小時、14:15 盤後完整重建
+    const UPDATE_SCHEDULE = ['09:07', '10:07', '11:07', '12:07', '13:07', '14:15'];
+    const UPDATE_GRACE_MIN = 30;  // 排程觸發後跑完一次更新所需的時間
+    const TW_OFFSET_MS = 8 * 3600e3;
+
+    // 以下時間都用「台灣時間的牆上時鐘存成 UTC 欄位」表示，避免受瀏覽器時區影響
+    function lastScheduledUpdate(now) {
+        const t = now - UPDATE_GRACE_MIN * 60e3;
+        const d = new Date(t);
+        for (let back = 0; back < 7; back++) {
+            const day = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - back));
+            if (day.getUTCDay() === 0 || day.getUTCDay() === 6) continue;
+            for (let k = UPDATE_SCHEDULE.length - 1; k >= 0; k--) {
+                const [h, m] = UPDATE_SCHEDULE[k].split(':').map(Number);
+                const run = day.getTime() + (h * 60 + m) * 60e3;
+                if (run <= t) return run;
+            }
+        }
+        return null;
+    }
+
+    // updated_at 為 "MM/DD HH:MM"（台灣時間、無年份），晚於現在一天以上視為去年
+    function parseUpdatedAt(text, now) {
+        const m = /^(\d{2})\/(\d{2}) (\d{2}):(\d{2})$/.exec(text || '');
+        if (!m) return null;
+        const year = new Date(now).getUTCFullYear();
+        const ts = (y) => Date.UTC(y, m[1] - 1, +m[2], +m[3], +m[4]);
+        return ts(year) > now + 86400e3 ? ts(year - 1) : ts(year);
+    }
+
+    function updateStatusBadge(updatedAt) {
+        const now = Date.now() + TW_OFFSET_MS;
+        const updated = parseUpdatedAt(updatedAt, now);
+        const expected = lastScheduledUpdate(now);
+        const stale = updated === null || (expected !== null && updated < expected);
+        const fmt = (ts) => new Date(ts).toISOString().slice(5, 16).replace('-', '/').replace('T', ' ');
+        document.getElementById('status-badge').classList.toggle('stale', stale);
+        document.getElementById('status-text').innerText = stale ? '資料可能過舊' : '資料就緒';
+        document.getElementById('status-badge').title = stale
+            ? `最後更新 ${updatedAt || '未知'}，${expected ? fmt(expected) : ''} 的排程應已更新（遇假日盤中可能顯示黃燈）`
+            : `最後更新 ${updatedAt}`;
+    }
+
     function loadStockData(silent = false) {
         const errorEl = document.getElementById('error-msg');
         const subtitleEl = document.getElementById('subtitle');
@@ -1004,6 +1060,7 @@
                 titleEl.innerText = `${finalDisplayName} ${finalTimeframeLabel}`;
                 const updated = data.updated_at ? ` | 更新：${data.updated_at}` : '';
                 subtitleEl.innerText = `共 ${data.timeline.length} 根 K 線 | 大戶力道單位：張${updated}`;
+                updateStatusBadge(data.updated_at);
                 lastChart = { data, label: finalTimeframeLabel };
                 renderProfessionalChart(data, finalTimeframeLabel);
                 if (zoom) {
