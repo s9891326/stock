@@ -500,6 +500,104 @@
             min-height: 640px;
         }
 
+        /* 回測分頁 */
+        .backtest-view {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .backtest-view[hidden] {
+            display: none;
+        }
+
+        #backtest-tables {
+            display: flex;
+            flex-direction: column;
+            gap: 24px;
+        }
+
+        .backtest-section h2 {
+            margin: 0 0 8px;
+            font-size: 14px;
+            font-weight: 600;
+            color: #e1e1e6;
+        }
+
+        .backtest-section h2 span {
+            margin-left: 8px;
+            font-size: 12px;
+            font-weight: 400;
+            color: #8a8a9e;
+        }
+
+        .backtest-table-wrap {
+            overflow-x: auto;
+        }
+
+        .backtest-table {
+            width: 100%;
+            min-width: 680px;
+            table-layout: fixed;  /* 各區塊表格欄寬一致 */
+            border-collapse: collapse;
+            font-size: 13px;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .backtest-table th,
+        .backtest-table td {
+            padding: 8px 12px;
+            border-bottom: 1px solid #22222e;
+            text-align: right;
+            white-space: nowrap;
+        }
+
+        .backtest-table th {
+            width: 88px;
+            color: #8a8a9e;
+            font-weight: 500;
+        }
+
+        .backtest-table th:first-child {
+            width: 120px;
+        }
+
+        .backtest-table th:nth-child(2) {
+            width: auto;
+        }
+
+        .backtest-table th:first-child,
+        .backtest-table td:first-child,
+        .backtest-table th:nth-child(2),
+        .backtest-table td:nth-child(2) {
+            text-align: left;
+        }
+
+        .backtest-table td:first-child {
+            color: #e1e1e6;
+            font-weight: 600;
+        }
+
+        .backtest-table td:nth-child(2) {
+            color: #8a8a9e;
+            white-space: normal;
+        }
+
+        .backtest-table tr.baseline td {
+            background: #1c1c28;
+        }
+
+        .backtest-table tr.few td {
+            opacity: 0.45;
+        }
+
+        .backtest-note {
+            margin: 0;
+            font-size: 12px;
+            line-height: 1.6;
+            color: #8a8a9e;
+        }
+
         #error-msg {
             color: #ef4444;
             background: rgba(239, 68, 68, 0.08);
@@ -600,6 +698,7 @@
                     <div class="view-toggle" aria-label="切換檢視">
                         <button class="view-button active" type="button" data-view="kline">個股K線</button>
                         <button class="view-button" type="button" data-view="rrg">籌碼輪動</button>
+                        <button class="view-button" type="button" data-view="backtest">回測</button>
                     </div>
                     <div class="timeframe-toggle" aria-label="切換 K 線週期">
                         <button class="timeframe-button active" type="button" data-timeframe="60m">60分</button>
@@ -631,6 +730,17 @@
                 </div>
             </div>
             <div id="chart-container"></div>
+            <div id="backtest-view" class="backtest-view" hidden>
+                <div class="indicator-group">
+                    <span class="indicator-label">持有天數</span>
+                    <div class="sub-toggle" id="hold-toggle" aria-label="切換持有天數"></div>
+                </div>
+                <div id="backtest-tables"></div>
+                <p class="backtest-note">
+                    訊號在當日收盤後成立，隔日開盤價進場，持有 N 日後以收盤價出場；報酬已扣手續費與證交稅。
+                    籌碼訊號只有逐筆資料期間才有，請與同區塊的「基準」比較。筆數少於 30 的結果參考性低（灰字）。
+                </p>
+            </div>
             <div id="error-msg"></div>
         </section>
     </main>
@@ -908,6 +1018,10 @@
         });
 
         updateUrl();
+        if (currentView !== 'kline') {
+            switchView('kline');  // 在籌碼輪動 / 回測分頁點個股時切回 K 線
+            return;
+        }
         loadStockData();
     }
 
@@ -920,19 +1034,91 @@
     }
 
     function switchView(view) {
-        if (view !== 'kline' && view !== 'rrg') return;
+        if (!['kline', 'rrg', 'backtest'].includes(view)) return;
         if (currentView === view) return;
         currentView = view;
         document.querySelectorAll('.view-button').forEach((button) => {
             button.classList.toggle('active', button.dataset.view === view);
         });
-        document.querySelector('.timeframe-toggle').style.display = view === 'rrg' ? 'none' : '';
-        document.getElementById('indicator-bar').style.display = view === 'rrg' ? 'none' : '';
+        document.querySelector('.timeframe-toggle').style.display = view === 'kline' ? '' : 'none';
+        document.getElementById('indicator-bar').style.display = view === 'kline' ? '' : 'none';
+        document.getElementById('chart-container').style.display = view === 'backtest' ? 'none' : '';
+        document.getElementById('backtest-view').hidden = view !== 'backtest';
+        document.getElementById('error-msg').style.display = 'none';
+        if (view === 'backtest') {
+            loadBacktest();
+            return;
+        }
+        if (myChart) myChart.resize();  // 圖表區隱藏期間視窗可能改變大小
         if (view === 'rrg') {
             loadRrgData();
         } else {
             loadStockData();
         }
+    }
+
+    // 回測分頁：顯示 backtest.py 輸出的 data/backtest.json
+    let backtestData = null;
+    let backtestHold = '1';
+    const MIN_RELIABLE_COUNT = 30;
+
+    function loadBacktest() {
+        const errorEl = document.getElementById('error-msg');
+        document.getElementById('title').innerText = '訊號回測';
+        document.getElementById('subtitle').innerText = '載入資料中...';
+        fetch('./data/backtest.json', { cache: 'no-store' })
+            .then((r) => {
+                if (!r.ok) throw new Error('找不到 data/backtest.json，請先執行 backtest.py。');
+                return r.json();
+            })
+            .then((d) => {
+                backtestData = d;
+                if (!d.hold_days.map(String).includes(backtestHold)) backtestHold = String(d.hold_days[0]);
+                renderBacktest();
+            })
+            .catch((err) => {
+                document.getElementById('subtitle').innerText = '資料載入失敗';
+                document.getElementById('backtest-tables').innerHTML = '';
+                errorEl.innerText = `載入失敗：${err.message}`;
+                errorEl.style.display = 'block';
+            });
+    }
+
+    function renderBacktest() {
+        const d = backtestData;
+        document.getElementById('subtitle').innerText =
+            `個股 ${d.stocks} 檔（不含 ETF）| 已扣成本 ${d.cost_pct}% | 更新：${d.updated_at}`;
+
+        const holdToggle = document.getElementById('hold-toggle');
+        holdToggle.innerHTML = d.hold_days.map((n) =>
+            `<button class="sub-button${String(n) === backtestHold ? ' active' : ''}" type="button" data-hold="${n}">${n} 日</button>`
+        ).join('');
+        holdToggle.querySelectorAll('.sub-button').forEach((button) => {
+            button.addEventListener('click', () => {
+                backtestHold = button.dataset.hold;
+                renderBacktest();
+            });
+        });
+
+        const pct = (v) => `<span style="color:${v > 0 ? UP_COLOR : v < 0 ? DOWN_COLOR : '#ccc'}">${v > 0 ? '+' : ''}${v.toFixed(2)}%</span>`;
+        const row = (s) => {
+            const r = s.results[backtestHold];
+            const cls = [s.name === '基準' ? 'baseline' : '', r && r.count < MIN_RELIABLE_COUNT ? 'few' : ''].join(' ').trim();
+            const cells = r
+                ? `<td>${r.count}</td><td>${r.win_rate.toFixed(1)}%</td><td>${pct(r.avg)}</td><td>${pct(r.median)}</td><td>${r.pf == null ? '∞' : r.pf.toFixed(2)}</td>`
+                : '<td colspan="5">無樣本</td>';
+            return `<tr class="${cls}"><td>${s.name}</td><td>${s.desc}</td>${cells}</tr>`;
+        };
+        document.getElementById('backtest-tables').innerHTML = d.periods.map((p) => `
+            <section class="backtest-section">
+                <h2>${p.label}<span>${p.samples} 個股票日</span></h2>
+                <div class="backtest-table-wrap">
+                    <table class="backtest-table">
+                        <thead><tr><th>策略</th><th>條件</th><th>筆數</th><th>勝率</th><th>平均報酬</th><th>中位數</th><th>獲利因子</th></tr></thead>
+                        <tbody>${d.strategies.filter((s) => s.period === p.key).map(row).join('')}</tbody>
+                    </table>
+                </div>
+            </section>`).join('');
     }
 
     function loadRrgData() {
@@ -1081,7 +1267,7 @@
 
     // 每 60 秒自動刷新目前畫面（頁面在背景時不刷新）
     setInterval(() => {
-        if (document.hidden) return;
+        if (document.hidden || currentView === 'backtest') return;
         if (currentView === 'rrg') loadRrgData();
         else loadStockData(true);
     }, 60000);
@@ -1095,7 +1281,8 @@
         }
         buildStockList(document.getElementById('stock-search').value);
         updateTimeframeButtons();
-        loadStockData();
+        if (currentView !== 'kline') switchView('kline');
+        else loadStockData();
     });
 
     document.getElementById('stock-search').addEventListener('input', (event) => {
