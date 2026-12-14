@@ -6,6 +6,7 @@ let STOCK_CODES = [];
 const STOCK_NAMES = {};
 const STOCK_QUOTES = {};  // 最新收盤價與漲跌幅（日K）
 let EX_RIGHTS = {};  // 除權息事件 {代號: [[除權息日, 還原係數], ...]}，供「還原」使用
+let MARKET = {};  // 大盤指數 {TSE: 加權, OTC: 櫃買}，data/index 由 gen_data.py 產生
 
 // 編輯模式：透過 GitHub API 把新清單 commit 回 watchlist.json，觸發 Action 更新資料
 const GITHUB_REPO = 's9891326/stock';
@@ -51,10 +52,12 @@ const INSTI_SERIES = [
 const MARGIN_COLOR = '#60a5fa';
 const SHORT_COLOR = '#fb923c';
 const RATIO_COLOR = '#a3e635';
+const MARKET_COLOR = '#cbd5e1';
+let marketOverlay = null;  // 目前 K 線圖上的大盤疊圖，縮放時重算基準
 let chartPrefs = loadPrefs();
 
 function loadPrefs() {
-    const prefs = { ma5: true, ma20: true, ma60: true, sar: true, signals: true, adjusted: false, sub: 'volume' };
+    const prefs = { ma5: true, ma20: true, ma60: true, sar: true, signals: true, adjusted: false, market: false, sub: 'volume' };
     try {
         Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY)) || {});
     } catch (e) { /* 無痕或封鎖儲存時用預設值 */ }
@@ -762,7 +765,8 @@ function loadStockData(silent = false) {
             }
             return response.json();
         }),
-        loadChip(currentStockCode)
+        loadChip(currentStockCode),
+        marketReady
     ])
         .then(([raw, chip]) => {
             // 籌碼是日資料，只對到日 K（週 / 月 K 由日 K 聚合）
@@ -802,9 +806,38 @@ function loadStockData(silent = false) {
         });
 }
 
+// 頂端大盤漲跌：最後一根日 K 與前一根比較；沒有指數資料時整列隱藏
+function loadMarket() {
+    return Promise.all(['TSE', 'OTC'].map((key) =>
+        fetch(`./data/index/${key}.json`, { cache: 'no-store' })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+    )).then(([tse, otc]) => {
+        MARKET = { TSE: tse, OTC: otc };
+        renderMarketBar();
+    });
+}
+
+function renderMarketBar() {
+    const items = Object.values(MARKET).filter((m) => m && m['1d'] && m['1d'].close.length >= 2).map((m) => {
+        const c = m['1d'].close;
+        const last = c[c.length - 1];
+        const change = last - c[c.length - 2];
+        const color = change > 0 ? UP_COLOR : change < 0 ? DOWN_COLOR : '#e1e1e6';
+        const arrow = change > 0 ? '▲' : change < 0 ? '▼' : '';
+        const pct = (change / c[c.length - 2]) * 100;
+        const price = last.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return `<span>${m.name}<b>${price}</b><span style="color:${color}">${arrow} ${Math.abs(change).toFixed(2)}（${pct > 0 ? '+' : ''}${pct.toFixed(2)}%）</span></span>`;
+    });
+    const updated = items.length && (MARKET.TSE || MARKET.OTC).updated_at;
+    document.getElementById('market-bar').innerHTML = items.length ? `${items.join('')}<span>更新：${updated}</span>` : '';
+}
+
 // 每 60 秒自動刷新目前畫面（頁面在背景時不刷新）
 setInterval(() => {
-    if (document.hidden || currentView === 'backtest' || currentView === 'fundamental') return;
+    if (document.hidden) return;
+    marketReady = loadMarket();
+    if (currentView === 'backtest' || currentView === 'fundamental') return;
     if (currentView === 'rrg') loadRrgData();
     else if (currentView === 'list') loadList();
     else loadStockData(true);
@@ -863,7 +896,7 @@ document.querySelectorAll('.view-button').forEach((button) => {
 document.querySelectorAll('.indicator-chip').forEach((button) => {
     const key = button.dataset.indicator;
     const ma = MA_LINES.find((m) => m.key === key);
-    const chipColors = { sar: SAR_COLOR, signals: SIGNAL_COLOR, adjusted: '#94a3b8' };
+    const chipColors = { sar: SAR_COLOR, signals: SIGNAL_COLOR, adjusted: '#94a3b8', market: MARKET_COLOR };
     button.style.setProperty('--dot', ma ? ma.color : chipColors[key]);
     button.addEventListener('click', () => setChartPref(key, !chartPrefs[key]));
 });
@@ -1182,6 +1215,16 @@ function renderProfessionalChart(data, timeframeLabel) {
     const isDaily = data.timeframe === '1d' || currentTimeframe === '1d';
     const signals = findSignals(data, sar, isDaily ? BIG_BUY_DIFF_PCT.daily : BIG_BUY_DIFF_PCT.hourly);
 
+    // 大盤疊圖：上櫃股比櫃買指數、其餘比加權指數；基準先取第一根，縮放後由 rebaseMarketOverlay 改成畫面最左一根
+    const index = MARKET[data.exchange === 'OTC' ? 'OTC' : 'TSE'];
+    const indexBars = index && index[TIMEFRAMES[currentTimeframe].path];
+    marketOverlay = chartPrefs.market && indexBars ? {
+        name: index.name,
+        close: data.close,
+        index: alignIndex(data, group ? aggregateBars(indexBars, group) : indexBars)
+    } : null;
+    if (marketOverlay) Object.assign(marketOverlay, rebaseIndex(data.close, marketOverlay.index, 0));
+
     // 三格共用的時間軸，只有最下面一格顯示刻度文字
     const categoryAxis = (gridIndex, showLabel) => ({
         type: 'category',
@@ -1234,6 +1277,11 @@ function renderProfessionalChart(data, timeframeLabel) {
         }
         if (maLines.length) {
             rows.push(maLines.map((m) => `<span style="color:${m.color}">${m.name} ${fmt2(m.values[i])}</span>`).join('　'));
+        }
+        const mo = marketOverlay;
+        if (mo && mo.base != null && mo.index[i] != null) {
+            const pct = (v) => `<span style="color:${v > 0 ? UP_COLOR : v < 0 ? DOWN_COLOR : '#ccc'}">${v > 0 ? '+' : ''}${v.toFixed(2)}%</span>`;
+            rows.push(`<span style="color:${MARKET_COLOR}">${mo.name} ${mo.index[i].toFixed(2)}</span>　自 ${data.timeline[mo.base]} 起：大盤 ${pct((mo.index[i] / mo.index[mo.base] - 1) * 100)}　個股 ${pct((close / data.close[mo.base] - 1) * 100)}`);
         }
         const buy = data.big_buy && data.big_buy[i];
         const sell = data.big_sell && data.big_sell[i];
@@ -1340,6 +1388,18 @@ function renderProfessionalChart(data, timeframeLabel) {
                 lineStyle: { width: 1, color: m.color },
                 itemStyle: { color: m.color }
             })),
+            ...(marketOverlay ? [{
+                id: 'market',
+                name: marketOverlay.name,
+                type: 'line',
+                xAxisIndex: 0,
+                yAxisIndex: 0,
+                symbol: 'none',
+                connectNulls: true,
+                data: marketOverlay.values.map(round2),
+                lineStyle: { width: 1.5, color: MARKET_COLOR },
+                itemStyle: { color: MARKET_COLOR }
+            }] : []),
             ...(chartPrefs.sar ? [{
                 name: 'SAR',
                 type: 'scatter',
@@ -1361,6 +1421,17 @@ function renderProfessionalChart(data, timeframeLabel) {
     };
 
     myChart.setOption(option, true);
+    myChart.off('datazoom', rebaseMarketOverlay);
+    myChart.on('datazoom', rebaseMarketOverlay);
+}
+
+// 縮放後以畫面最左一根為基準重算大盤疊圖，比較的是畫面區間內的相對強弱
+function rebaseMarketOverlay() {
+    if (!marketOverlay || currentView !== 'kline') return;
+    const zoom = (myChart.getOption().dataZoom || [])[0];
+    const start = zoom && zoom.startValue != null ? zoom.startValue : 0;
+    Object.assign(marketOverlay, rebaseIndex(marketOverlay.close, marketOverlay.index, start));
+    myChart.setOption({ series: [{ id: 'market', data: marketOverlay.values.map(round2) }] });
 }
 
 function init() {
@@ -1382,6 +1453,8 @@ function init() {
     updateTimeframeButtons();
     loadStockData();
 }
+
+let marketReady = loadMarket();
 
 // 沒有除權息資料時「還原」不做調整，不影響其他功能
 const exRightsReady = fetch('./data/ex_rights.json', { cache: 'no-store' })

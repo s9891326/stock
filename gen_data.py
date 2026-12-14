@@ -14,6 +14,8 @@ HISTORY_DAYS = 371  # 日 K 歷史期間（1 分 K 聚合，比 tick 省流量�
 BIG_ORDER_VALUE = 5_000_000  # 單筆主動單(掃單還原後)成交金額 >= 500 萬視為大戶單
 TW_TZ = datetime.timezone(datetime.timedelta(hours=8))  # CI 主機為 UTC，更新時間需轉台灣時間
 EX_RIGHTS_PATH = "data/ex_rights.json"
+# 大盤指數：輸出 data/index/{代號}.json，供頂端大盤漲跌與個股圖疊加比較（個股依 exchange 對應上市 / 上櫃指數）
+INDEXES = {"TSE": ("001", "加權"), "OTC": ("101", "櫃買")}
 
 
 def merge_payload(old, new):
@@ -138,6 +140,7 @@ def build_chart_payload(code, contract, df, timeframe):
     return {
         "code": code,
         "name": getattr(contract, "name", ""),
+        "exchange": contract.exchange.value,  # TSE 上市 / OTC 上櫃，前端據此疊加對應的大盤指數
         "timeframe": timeframe,
         "timeframe_label": label,
         "updated_at": datetime.datetime.now(TW_TZ).strftime("%m/%d %H:%M"),
@@ -203,6 +206,64 @@ def fetch_daily_history(api, contract, start, end):
     )
 
 
+def fetch_index_bars(api, contract, start, end):
+    """指數 1 分 K 聚合成日 K 與 60 分 K（開高低收）。kbars 的時間是該分鐘的結束時間（首根 09:01、收盤 13:30），
+    減 1 分鐘後才與個股 60 分 K 的區間（09:00 ~ 09:59 ...）對齊。"""
+    kbars = api.kbars(
+        contract=contract, start=start.strftime("%Y-%m-%d"), end=end.strftime("%Y-%m-%d")
+    )
+    df = pd.DataFrame({**kbars})
+    if df.empty:
+        return None
+    df = df.set_index(pd.to_datetime(df["ts"]) - pd.Timedelta(minutes=1))
+    agg = dict(open=("Open", "first"), high=("High", "max"), low=("Low", "min"), close=("Close", "last"))
+    return {
+        "1d": df.resample("1D").agg(**agg).dropna(subset=["open"]),
+        "60m": df.resample("60Min").agg(**agg).dropna(subset=["open"]).between_time("09:00", "13:35"),
+    }
+
+
+def index_payload(df, timeframe):
+    fmt = "%m/%d" if timeframe == "1d" else "%m/%d %H:%M"
+    return {
+        "timeline": df.index.strftime(fmt).tolist(),
+        "date": df.index.strftime("%Y-%m-%d").tolist(),
+        **{col: df[col].round(2).tolist() for col in ("open", "high", "low", "close")},
+    }
+
+
+def update_indexes(api, end_date, tick_start, today_only):
+    """大盤指數：完整重建抓 HISTORY_DAYS 的日 K（60 分 K 只留 tick 期間，與個股相同）；--today 只抓今天並合併。"""
+    os.makedirs("data/index", exist_ok=True)
+    for key, (code, name) in INDEXES.items():
+        path = f"data/index/{key}.json"
+        try:
+            old = None
+            if today_only and os.path.exists(path):
+                with open(path, encoding="utf-8") as f:
+                    old = json.load(f)
+            contract = getattr(api.Contracts.Indexs, key)[code]
+            start = end_date if old else end_date - datetime.timedelta(days=HISTORY_DAYS)
+            bars = fetch_index_bars(api, contract, start, end_date)
+            if quota_exhausted(api):
+                print(f"[中止] shioaji 今日流量已用完，{name}指數保留原資料。")
+                return
+            if bars is None:
+                print(f"[提示] {name}指數期間內無 K 線資料。")
+                continue
+            bars["60m"] = bars["60m"][bars["60m"].index.date >= tick_start]
+            payload = {"code": key, "name": name, "updated_at": datetime.datetime.now(TW_TZ).strftime("%m/%d %H:%M")}
+            for tf, df in bars.items():
+                payload[tf] = index_payload(df, tf)
+                if old:
+                    payload[tf] = merge_payload(old[tf], payload[tf])
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False)
+            print(f"[成功] {name}指數：日K {len(payload['1d']['date'])} 根、60分K {len(payload['60m']['date'])} 根")
+        except Exception as e:
+            print(f"[失敗] {name}指數: {e}")
+
+
 def quota_exhausted(api):
     """shioaji 每日流量用完後，查詢會回傳空資料，抓到一半的股票不可寫檔。"""
     return api.usage().remaining_bytes <= 0
@@ -223,6 +284,7 @@ def main():
     # --today：已有歷史的股票只重抓今天並合併（盤中排程用）；新股票自動完整回補
     today_only = "--today" in sys.argv
     codes = list(dict.fromkeys(TARGET_STOCKS))  # 去除重複代號並保留順序
+    update_indexes(api, end_date, full_start, today_only)
 
     for code in codes:
         print(f"[開始] 開始動態精煉 {code} 的高純度大戶籌碼數據...")

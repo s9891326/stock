@@ -191,6 +191,20 @@ function calcValuation(chip) {
     return out.pe == null && out.pb == null && out.yield == null ? null : out;
 }
 
+// 大盤指數收盤依 K 棒對齊（日期 + 時間標籤；週 / 月 K 兩邊以同樣方式聚合），沒有對應的 K 棒為 null
+function alignIndex(bars, index) {
+    const at = new Map(index.date.map((d, i) => [d + index.timeline[i], index.close[i]]));
+    return bars.date.map((d, i) => at.get(d + bars.timeline[i]) ?? null);
+}
+
+// 指數換算成股價：以第 start 根起第一根兩者都有值的 K 棒為基準，index[i] ÷ index[基準] × close[基準]
+function rebaseIndex(close, index, start) {
+    let base = start;
+    while (base < close.length && (close[base] == null || index[base] == null)) base++;
+    if (base >= close.length) return { base: null, values: index.map(() => null) };
+    return { base, values: index.map((v) => (v == null ? null : (v / index[base]) * close[base])) };
+}
+
 // 清單分頁一列（日 K 最後一根）：量比 = 今量 ÷ 前 5 日均量；大戶差比與籌碼輪動相同，近 5 日加總
 // SAR 多空與當日訊號取最後一根；資料不足時為 null
 function calcListRow(daily, bigBuyPct, days = 5) {

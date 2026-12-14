@@ -391,6 +391,30 @@
         }
 
         /* 指標列：主圖疊加指標開關 + 副圖切換 */
+        /* 頂端大盤漲跌 */
+        .market-bar {
+            width: 100%;
+            max-width: 1400px;
+            margin: 0 auto 12px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px 28px;
+            font-size: 13px;
+            color: #8a8a9e;
+            font-variant-numeric: tabular-nums;
+            flex-shrink: 0;
+        }
+
+        .market-bar:empty {
+            display: none;
+        }
+
+        .market-bar b {
+            margin: 0 8px;
+            color: #e1e1e6;
+            font-weight: 600;
+        }
+
         .quote-bar {
             display: flex;
             flex-wrap: wrap;
@@ -805,6 +829,7 @@
     </aside>
 
     <main class="main-content">
+        <div id="market-bar" class="market-bar"></div>
         <section class="container">
             <div class="header-section">
                 <div class="title-area">
@@ -842,6 +867,7 @@
                     <button class="indicator-chip" type="button" data-indicator="sar">SAR</button>
                     <button class="indicator-chip" type="button" data-indicator="signals">訊號</button>
                     <button class="indicator-chip" type="button" data-indicator="adjusted" title="除權息前的價格依參考價比例調整，消除配息造成的跳空">還原</button>
+                    <button class="indicator-chip" type="button" data-indicator="market" title="疊加上市（加權）或上櫃（櫃買）指數，以畫面最左一根為基準換算成股價，比較相對強弱">大盤</button>
                 </div>
                 <div class="indicator-group">
                     <span class="indicator-label">副圖</span>
