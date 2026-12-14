@@ -661,6 +661,60 @@
             color: #8a8a9e;
         }
 
+        /* 清單分頁 */
+        .list-view {
+            overflow-x: auto;
+        }
+
+        .list-view[hidden] {
+            display: none;
+        }
+
+        .list-table {
+            width: 100%;
+            min-width: 760px;
+            border-collapse: collapse;
+            font-size: 13px;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .list-table th,
+        .list-table td {
+            padding: 8px 12px;
+            border-bottom: 1px solid #22222e;
+            text-align: right;
+            white-space: nowrap;
+        }
+
+        .list-table th {
+            color: #8a8a9e;
+            font-weight: 500;
+            cursor: pointer;
+            user-select: none;
+        }
+
+        .list-table th:hover {
+            color: #e1e1e6;
+        }
+
+        .list-table th:first-child,
+        .list-table td:first-child {
+            text-align: left;
+        }
+
+        .list-table td:first-child span {
+            margin-left: 6px;
+            color: #8a8a9e;
+        }
+
+        .list-table tbody tr {
+            cursor: pointer;
+        }
+
+        .list-table tbody tr:hover td {
+            background: #1c1c28;
+        }
+
         #error-msg {
             color: #ef4444;
             background: rgba(239, 68, 68, 0.08);
@@ -761,6 +815,7 @@
                 <div class="toolbar">
                     <div class="view-toggle" aria-label="切換檢視">
                         <button class="view-button active" type="button" data-view="kline">個股K線</button>
+                        <button class="view-button" type="button" data-view="list">清單</button>
                         <button class="view-button" type="button" data-view="rrg">籌碼輪動</button>
                         <button class="view-button" type="button" data-view="fundamental">基本面</button>
                         <button class="view-button" type="button" data-view="backtest">回測</button>
@@ -801,6 +856,9 @@
                 </div>
             </div>
             <div id="chart-container"></div>
+            <div id="list-view" class="list-view" hidden>
+                <table id="list-table" class="list-table"></table>
+            </div>
             <div id="backtest-view" class="backtest-view" hidden>
                 <div class="indicator-group">
                     <span class="indicator-label">持有天數</span>

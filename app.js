@@ -303,7 +303,7 @@ function switchTimeframe(timeframe) {
 }
 
 function switchView(view) {
-    if (!['kline', 'rrg', 'backtest', 'fundamental'].includes(view)) return;
+    if (!['kline', 'list', 'rrg', 'backtest', 'fundamental'].includes(view)) return;
     if (currentView === view) return;
     currentView = view;
     document.querySelectorAll('.view-button').forEach((button) => {
@@ -313,11 +313,16 @@ function switchView(view) {
     document.getElementById('indicator-bar').style.display = view === 'kline' ? '' : 'none';
     document.getElementById('quote-bar').style.display = view === 'kline' ? '' : 'none';
     document.getElementById('ext-links').style.display = ['kline', 'fundamental'].includes(view) ? '' : 'none';
-    document.getElementById('chart-container').style.display = view === 'backtest' ? 'none' : '';
+    document.getElementById('chart-container').style.display = ['backtest', 'list'].includes(view) ? 'none' : '';
     document.getElementById('backtest-view').hidden = view !== 'backtest';
+    document.getElementById('list-view').hidden = view !== 'list';
     document.getElementById('error-msg').style.display = 'none';
     if (view === 'backtest') {
         loadBacktest();
+        return;
+    }
+    if (view === 'list') {
+        loadList();
         return;
     }
     if (myChart) myChart.resize();  // 圖表區隱藏期間視窗可能改變大小
@@ -392,6 +397,102 @@ function renderBacktest() {
                 </table>
             </div>
         </section>`).join('');
+}
+
+// 清單分頁：全部自選股的日 K 摘要，點欄位標題排序（再點一次反向），點列開啟該股 K 線
+const LIST_COLUMNS = [
+    { key: 'code', label: '股票' },
+    { key: 'close', label: '價格' },
+    { key: 'changePct', label: '漲跌幅' },
+    { key: 'volume', label: '成交量(張)' },
+    { key: 'volRatio', label: '量比', title: '今日成交量 ÷ 前 5 日均量（盤中為累計量）' },
+    { key: 'diff5', label: '5 日大戶差比', title: '近 5 日（大戶買 − 大戶賣）÷ 主動單成交額，同籌碼輪動' },
+    { key: 'sar', label: 'SAR' },
+    { key: 'signal', label: '當日訊號' }
+];
+let listRows = [];
+let listSort = { key: null, dir: -1 };  // key 為 null 時照自選股順序
+
+function loadList() {
+    const errorEl = document.getElementById('error-msg');
+    const subtitleEl = document.getElementById('subtitle');
+    errorEl.style.display = 'none';
+    document.getElementById('title').innerText = '自選股清單';
+    if (!listRows.length) subtitleEl.innerText = '載入資料中...';
+
+    Promise.all(STOCK_CODES.map((code) =>
+        fetch(getDataUrl(code, '1d'), { cache: 'no-store' })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+    )).then((files) => {
+        if (currentView !== 'list') return;
+        listRows = files.filter((d) => d && d.close && d.close.length).map((d) => {
+            const q = calcQuoteSummary(d, EX_RIGHTS[d.code] || []);
+            // SAR 與訊號依「還原」設定，與日 K 圖上看到的一致
+            const r = calcListRow(chartPrefs.adjusted ? adjustPrices(d, EX_RIGHTS[d.code] || []) : d, BIG_BUY_DIFF_PCT.daily);
+            const tags = [];
+            if (r.flip) tags.push(r.flip === 'up' ? 'SAR 翻多' : 'SAR 翻空');
+            if (r.bigBuy) tags.push('大戶大買');
+            return {
+                ...r, code: d.code, name: d.name || STOCK_NAMES[d.code] || '', updatedAt: d.updated_at,
+                close: q.close, changePct: q.changePct, sar: r.sarUp == null ? null : r.sarUp ? 1 : 0,
+                signal: tags.join('、') || null
+            };
+        });
+        if (!listRows.length) {
+            subtitleEl.innerText = '資料載入失敗';
+            document.getElementById('list-table').innerHTML = '';
+            errorEl.innerText = '載入失敗：找不到 data/1d 的日 K 資料，請先執行 gen_data.py。';
+            errorEl.style.display = 'block';
+            return;
+        }
+        const updated = listRows.map((r) => r.updatedAt).filter(Boolean).sort().pop();
+        const missing = STOCK_CODES.length - listRows.length;
+        subtitleEl.innerText = `共 ${listRows.length} 檔${missing ? `（${missing} 檔尚無日 K 資料）` : ''} | 日 K${updated ? ` | 更新：${updated}` : ''}`;
+        renderList();
+    });
+}
+
+function renderList() {
+    const order = new Map(STOCK_CODES.map((c, i) => [c, i]));
+    const { key, dir } = listSort;
+    const rows = [...listRows].sort((a, b) => {
+        if (!key) return order.get(a.code) - order.get(b.code);
+        if (a[key] == null || b[key] == null) return (a[key] == null) - (b[key] == null);  // 無資料排最後
+        return (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0) * dir;
+    });
+    const color = (v) => (v > 0 ? UP_COLOR : v < 0 ? DOWN_COLOR : '#e1e1e6');
+    const signed = (v, digits) => (v == null ? '-' : `<span style="color:${color(v)}">${v > 0 ? '+' : ''}${v.toFixed(digits)}%</span>`);
+    const head = LIST_COLUMNS.map((c) => {
+        const arrow = c.key === key ? (dir > 0 ? ' ▲' : ' ▼') : '';
+        return `<th data-key="${c.key}"${c.title ? ` title="${c.title}"` : ''}>${c.label}${arrow}</th>`;
+    }).join('');
+    const body = rows.map((r) => `
+        <tr data-code="${r.code}">
+            <td><b>${r.code}</b> <span>${r.name}</span></td>
+            <td style="color:${color(r.changePct)}">${r.close}</td>
+            <td>${signed(r.changePct, 2)}</td>
+            <td>${r.volume == null ? '-' : r.volume.toLocaleString()}</td>
+            <td>${r.volRatio == null ? '-' : r.volRatio.toFixed(2)}</td>
+            <td>${signed(r.diff5, 1)}</td>
+            <td>${r.sar == null ? '-' : `<span style="color:${r.sar ? UP_COLOR : DOWN_COLOR}">${r.sar ? '多' : '空'}</span>`}</td>
+            <td style="color:${SIGNAL_COLOR}">${r.signal || ''}</td>
+        </tr>`).join('');
+    const table = document.getElementById('list-table');
+    table.innerHTML = `<thead><tr>${head}</tr></thead><tbody>${body}</tbody>`;
+    table.querySelectorAll('th').forEach((th) => {
+        th.addEventListener('click', () => {
+            const k = th.dataset.key;
+            listSort = k === key ? { key: k, dir: -dir } : { key: k, dir: k === 'code' ? 1 : -1 };
+            renderList();
+        });
+    });
+    table.querySelectorAll('tbody tr').forEach((tr) => {
+        tr.addEventListener('click', () => {
+            switchView('kline');
+            switchStock(tr.dataset.code);
+        });
+    });
 }
 
 function loadRrgData() {
@@ -705,6 +806,7 @@ function loadStockData(silent = false) {
 setInterval(() => {
     if (document.hidden || currentView === 'backtest' || currentView === 'fundamental') return;
     if (currentView === 'rrg') loadRrgData();
+    else if (currentView === 'list') loadList();
     else loadStockData(true);
 }, 60000);
 

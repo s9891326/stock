@@ -191,6 +191,31 @@ function calcValuation(chip) {
     return out.pe == null && out.pb == null && out.yield == null ? null : out;
 }
 
+// 清單分頁一列（日 K 最後一根）：量比 = 今量 ÷ 前 5 日均量；大戶差比與籌碼輪動相同，近 5 日加總
+// SAR 多空與當日訊號取最後一根；資料不足時為 null
+function calcListRow(daily, bigBuyPct, days = 5) {
+    const last = daily.close.length - 1;
+    const vol = daily.volume || [];
+    const prev = vol.slice(Math.max(0, last - days), last);
+    const avg = prev.length === days && prev.every((v) => v != null) ? prev.reduce((s, v) => s + v, 0) / days : null;
+    let buy = 0, sell = 0, turnover = 0;
+    for (let i = Math.max(0, last - days + 1); i <= last; i++) {
+        buy += (daily.big_buy && daily.big_buy[i]) || 0;
+        sell += (daily.big_sell && daily.big_sell[i]) || 0;
+        turnover += (daily.turnover && daily.turnover[i]) || 0;
+    }
+    const sar = calcParabolicSar(daily.high, daily.low);
+    const signal = findSignals(daily, sar, bigBuyPct)[last];
+    return {
+        volume: vol[last] ?? null,
+        volRatio: avg && vol[last] != null ? vol[last] / avg : null,
+        diff5: buy + sell > 0 && turnover > 0 ? ((buy - sell) / turnover) * 100 : null,
+        sarUp: sar[last] ? sar[last].up : null,
+        flip: signal.flip,
+        bigBuy: signal.bigBuy
+    };
+}
+
 // 季報（data/fundamental 的 quarter）是當年累計值，轉成單季：Q1 即單季，其餘減去同年前一季累計
 // 前一季沒資料時該季為 null；毛利率 / 營益率 = 單季毛利 / 營業利益 ÷ 單季營收（%），金融業等沒有營收時為 null
 function calcQuarterly(q) {
