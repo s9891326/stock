@@ -2,4 +2,4 @@
 # shioaji 在 Linux 上 PyPI 只提供 1.5.7 以後的版本，故不鎖 1.5.4
 shioaji>=1.5.7,<1.6
 pandas>=2.2,<3
-requests     # utils/line_notify.py
+requests     # gen_data.py 除權息資料、utils/line_notify.py

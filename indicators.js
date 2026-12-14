@@ -107,3 +107,12 @@ function calcRSI(close, period) {
         return gain + loss === 0 ? 50 : (100 * gain) / (gain + loss);
     });
 }
+
+// 還原權值：除權息日之前的 K 棒，開高低收乘上之後每次除權息的係數（參考價 ÷ 除權息前收盤價）
+// events 為 [[除權息日 'YYYY-MM-DD', 係數], ...]；backtest.py 的還原方式與這裡相同
+function adjustPrices(data, events) {
+    if (!data.date || !events.length) return data;
+    const mult = data.date.map((d) => events.reduce((m, [exDate, f]) => (d < exDate ? m * f : m), 1));
+    const scale = (arr) => arr.map((v, i) => (v == null ? v : Math.round(v * mult[i] * 100) / 100));
+    return { ...data, open: scale(data.open), high: scale(data.high), low: scale(data.low), close: scale(data.close) };
+}

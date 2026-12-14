@@ -2,7 +2,9 @@ import os
 import sys
 import json
 import datetime
+import re
 import pandas as pd
+import requests
 import shioaji as sj
 
 from config import *
@@ -11,6 +13,7 @@ LOOKBACK_DAYS = 60  # 逐筆 tick 期間：大戶力道與 60 分 K
 HISTORY_DAYS = 360  # 日 K 歷史期間（1 分 K 聚合，比 tick 省流量）
 BIG_ORDER_VALUE = 5_000_000  # 單筆主動單(掃單還原後)成交金額 >= 500 萬視為大戶單
 TW_TZ = datetime.timezone(datetime.timedelta(hours=8))  # CI 主機為 UTC，更新時間需轉台灣時間
+EX_RIGHTS_PATH = "data/ex_rights.json"
 
 
 def merge_payload(old, new):
@@ -57,7 +60,55 @@ def has_history(code):
     return all(p and "big_buy" in p for p in payloads)
 
 
-def write_manifest(codes):
+def roc_to_iso(text):
+    """民國日期 "115年03月17日" / "115/03/17" 轉成 "2026-03-17"。"""
+    y, m, d = re.findall(r"\d+", text)
+    return f"{int(y) + 1911}-{m}-{d}"
+
+
+def fetch_ex_rights(codes, start, end):
+    """證交所與櫃買中心的除權除息計算結果表，回傳 {代號: [[除權息日, 還原係數], ...]}。
+    還原係數 = 除權息參考價 ÷ 除權息前收盤價；除權息日之前的價格乘上係數即為還原價。"""
+    twse = requests.get(
+        "https://www.twse.com.tw/rwd/zh/exRight/TWT49U",
+        params={"startDate": start.strftime("%Y%m%d"), "endDate": end.strftime("%Y%m%d"), "response": "json"},
+        timeout=30,
+    ).json()
+    tpex = requests.get(
+        "https://www.tpex.org.tw/www/zh-tw/bulletin/exDailyQ",
+        params={"startDate": start.strftime("%Y/%m/%d"), "endDate": end.strftime("%Y/%m/%d"), "response": "json"},
+        timeout=30,
+    ).json()
+    # 兩張表前五欄順序相同：除權息日、代號、名稱、除權息前收盤價、除權息參考價
+    events = {}
+    for row in twse["data"] + tpex["tables"][0]["data"]:
+        code = row[1].strip()
+        if code in codes:
+            before, ref = (float(v.replace(",", "")) for v in row[3:5])
+            events.setdefault(code, []).append([roc_to_iso(row[0]), round(ref / before, 6)])
+    return events
+
+
+def update_ex_rights(codes, start, end):
+    """更新 data/ex_rights.json；抓取失敗時沿用上次的檔案，不影響 K 線資料。"""
+    try:
+        events = fetch_ex_rights(set(codes), start, end)
+    except Exception as e:
+        print(f"[提示] 除權息資料抓取失敗，沿用上次的 {EX_RIGHTS_PATH}: {e}")
+        if not os.path.exists(EX_RIGHTS_PATH):
+            return {}
+        with open(EX_RIGHTS_PATH, encoding="utf-8") as f:
+            return json.load(f)["events"]
+    with open(EX_RIGHTS_PATH, "w", encoding="utf-8") as f:
+        json.dump({
+            "updated_at": datetime.datetime.now(TW_TZ).strftime("%m/%d %H:%M"),
+            "events": events,
+        }, f, ensure_ascii=False)
+    print(f"[成功] 除權息資料：{sum(map(len, events.values()))} 筆")
+    return events
+
+
+def write_manifest(codes, ex_rights):
     """輸出前端股票清單 data/stocks.json：TARGET_STOCKS 是唯一的股票來源。"""
     stocks = []
     for code in codes:
@@ -66,8 +117,10 @@ def write_manifest(codes):
             item = {"code": code, "name": payload.get("name", "")}
             close = payload["close"]
             if len(close) >= 2 and close[-2]:
+                # 除權息當天與參考價比較（與官方漲跌幅相同），不把配息算成下跌
+                factor = dict(ex_rights.get(code, [])).get(payload["date"][-1], 1)
                 item["close"] = close[-1]
-                item["change_pct"] = round((close[-1] / close[-2] - 1) * 100, 2)
+                item["change_pct"] = round((close[-1] / (close[-2] * factor) - 1) * 100, 2)
             stocks.append(item)
     with open("data/stocks.json", "w", encoding="utf-8") as f:
         json.dump(stocks, f, ensure_ascii=False)
@@ -341,7 +394,8 @@ def main():
         except Exception as e:
             print(f"[失敗] {code} 洗鍊模組崩潰: {e}")
 
-    write_manifest(codes)
+    ex_rights = update_ex_rights(codes, end_date - datetime.timedelta(days=HISTORY_DAYS), end_date)
+    write_manifest(codes, ex_rights)
     api.logout()
 
 

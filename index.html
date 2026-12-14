@@ -718,6 +718,7 @@
                     <button class="indicator-chip" type="button" data-indicator="ma60">MA60</button>
                     <button class="indicator-chip" type="button" data-indicator="sar">SAR</button>
                     <button class="indicator-chip" type="button" data-indicator="signals">訊號</button>
+                    <button class="indicator-chip" type="button" data-indicator="adjusted" title="除權息前的價格依參考價比例調整，消除配息造成的跳空">還原</button>
                 </div>
                 <div class="indicator-group">
                     <span class="indicator-label">副圖</span>
@@ -737,7 +738,7 @@
                 </div>
                 <div id="backtest-tables"></div>
                 <p class="backtest-note">
-                    訊號在當日收盤後成立，隔日開盤價進場，持有 N 日後以收盤價出場；報酬已扣手續費與證交稅。
+                    訊號在當日收盤後成立，隔日開盤價進場，持有 N 日後以收盤價出場；價格經除權息還原（含股利），報酬已扣手續費與證交稅。
                     籌碼訊號只有逐筆資料期間才有，請與同區塊的「基準」比較。筆數少於 30 的結果參考性低（灰字）。
                 </p>
             </div>

@@ -6,6 +6,7 @@
 - 量能以 turnover（主動單成交金額）代理，量比 = 當日 turnover / 前 5 日平均。
 - 大戶大買 = 大戶差比（大戶買 − 大戶賣）÷ turnover ≥ 20%，與網頁 K 線上的「大」標記相同。
 - SAR(0.02, 0.2) 與網頁 calcParabolicSar 相同。
+- 價格經除權息還原（data/ex_rights.json，與網頁「還原」相同），報酬含股利。
 - 報酬已扣除手續費與證交稅。
 - 結果輸出 data/backtest.json，供網頁「回測」分頁使用。
 """
@@ -24,6 +25,8 @@ VOL_RATIO_MIN = 1.5
 BIG_BUY_DIFF_PCT = 20  # 與 index.html 的 BIG_BUY_DIFF_PCT.daily 相同
 COST = 0.001425 * 2 + 0.003  # 買賣手續費 + 賣出證交稅（無折扣）
 OUTPUT = "data/backtest.json"
+EX_RIGHTS = "data/ex_rights.json"
+PRICE_COLS = ["open", "high", "low", "close"]
 TW_TZ = datetime.timezone(datetime.timedelta(hours=8))
 
 PERIODS = {
@@ -73,15 +76,24 @@ def sar_trend(high, low, step=0.02, max_af=0.2):
     return result
 
 
-def load_stock(path):
+def load_stock(path, ex_rights):
     with open(path, encoding="utf-8") as f:
         d = json.load(f)
-    cols = ["open", "high", "low", "close", "big_buy", "big_sell", "turnover"]
+    cols = PRICE_COLS + ["big_buy", "big_sell", "turnover"]
     if any(k not in d for k in cols):  # 舊格式檔無大單金額欄位
         return None
     # 早於逐筆資料期間的日 K 大戶欄位為 null，轉成 NaN 後條件自然不成立
     df = pd.DataFrame({k: pd.to_numeric(pd.Series(d[k]), errors="coerce") for k in cols})
     df["code"] = d["code"]
+    # 還原權值：除權息日之前的價格乘上係數（與網頁 adjustPrices 相同，四捨五入到小數 2 位）
+    events = ex_rights.get(d["code"], [])
+    if events and "date" in d:
+        dates = pd.Series(d["date"])
+        for ex_date, factor in events:
+            df.loc[dates < ex_date, PRICE_COLS] *= factor
+        df[PRICE_COLS] = df[PRICE_COLS].round(2)
+    elif events:
+        print(f"[提示] {d['code']} 尚無 date 欄位，未還原權值")
     ma5, ma10, ma20 = (df["close"].rolling(n).mean() for n in (5, 10, 20))
     prev_turnover = df["turnover"].shift(1).rolling(5).mean()
     df["price_ok"] = ma20.notna()
@@ -121,9 +133,11 @@ def strategy_mask(df, period, cond):
 
 
 def main():
+    with open(EX_RIGHTS, encoding="utf-8") as f:
+        ex_rights = json.load(f)["events"]
     frames = []
     for p in sorted(glob.glob("data/1d/*.json")):
-        df = load_stock(p)
+        df = load_stock(p, ex_rights)
         if df is None or df["code"].iloc[0].startswith("00"):  # 排除舊格式與 ETF
             continue
         frames.append(df[df["price_ok"]])

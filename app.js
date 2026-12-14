@@ -5,6 +5,7 @@
 let STOCK_CODES = [];
 const STOCK_NAMES = {};
 const STOCK_QUOTES = {};  // 最新收盤價與漲跌幅（日K）
+let EX_RIGHTS = {};  // 除權息事件 {代號: [[除權息日, 還原係數], ...]}，供「還原」使用
 
 // 編輯模式：透過 GitHub API 把新清單 commit 回 watchlist.json，觸發 Action 更新資料
 const GITHUB_REPO = 's9891326/stock';
@@ -42,7 +43,7 @@ const SUB_CHARTS = ['volume', 'kd', 'macd', 'rsi'];
 let chartPrefs = loadPrefs();
 
 function loadPrefs() {
-    const prefs = { ma5: true, ma20: true, ma60: true, sar: true, signals: true, sub: 'volume' };
+    const prefs = { ma5: true, ma20: true, ma60: true, sar: true, signals: true, adjusted: false, sub: 'volume' };
     try {
         Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY)) || {});
     } catch (e) { /* 無痕或封鎖儲存時用預設值 */ }
@@ -577,7 +578,8 @@ document.querySelectorAll('.view-button').forEach((button) => {
 document.querySelectorAll('.indicator-chip').forEach((button) => {
     const key = button.dataset.indicator;
     const ma = MA_LINES.find((m) => m.key === key);
-    button.style.setProperty('--dot', ma ? ma.color : key === 'signals' ? SIGNAL_COLOR : SAR_COLOR);
+    const chipColors = { sar: SAR_COLOR, signals: SIGNAL_COLOR, adjusted: '#94a3b8' };
+    button.style.setProperty('--dot', ma ? ma.color : chipColors[key]);
     button.addEventListener('click', () => setChartPref(key, !chartPrefs[key]));
 });
 
@@ -756,6 +758,7 @@ function buildSubChart(type, data) {
 
 function renderProfessionalChart(data, timeframeLabel) {
     const chartDom = document.getElementById('chart-container');
+    if (chartPrefs.adjusted) data = adjustPrices(data, EX_RIGHTS[data.code] || []);
 
     if (!myChart) {
         myChart = echarts.init(chartDom);
@@ -983,6 +986,12 @@ function init() {
     loadStockData();
 }
 
+// 沒有除權息資料時「還原」不做調整，不影響其他功能
+const exRightsReady = fetch('./data/ex_rights.json', { cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => { if (d) EX_RIGHTS = d.events; })
+    .catch(() => {});
+
 fetch('./data/stocks.json', { cache: 'no-store' })
     .then((r) => {
         if (!r.ok) throw new Error('找不到 data/stocks.json，請先執行 gen_data.py。');
@@ -995,7 +1004,7 @@ fetch('./data/stocks.json', { cache: 'no-store' })
             if (s.close != null) STOCK_QUOTES[s.code] = { close: s.close, change_pct: s.change_pct };
         });
         if (!stocks.length) throw new Error('股票清單是空的，請在 watchlist.json 加入股票。');
-        init();
+        return exRightsReady.then(init);
     })
     .catch((err) => {
         const errorEl = document.getElementById('error-msg');
