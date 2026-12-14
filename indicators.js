@@ -118,7 +118,7 @@ function adjustPrices(data, events) {
 }
 
 // 日 K 聚合成週 K（週一～週日為一週）/ 月 K：開取第一天、收取最後一天、高低取極值
-// 成交量與大戶金額加總，期間內有任何一天沒資料就記為 null（避免只算到部分天數）
+// 成交量、大戶金額與法人買賣超加總，期間內有任何一天沒資料就記為 null（避免只算到部分天數）；融資券餘額取最後一天
 // 須在 adjustPrices 之後呼叫：除權息日可能落在週 / 月中間
 function aggregateBars(daily, unit) {
     const keyOf = (d) => {
@@ -133,6 +133,7 @@ function aggregateBars(daily, unit) {
         groups[groups.length - 1].idx.push(i);
     });
     const sum = (arr) => (idx) => (!arr || idx.some((i) => arr[i] == null) ? null : idx.reduce((s, i) => s + arr[i], 0));
+    const last = (arr) => (idx) => (arr ? arr[idx[idx.length - 1]] : null);  // 融資券餘額取期末
     const pick = (fn) => groups.map((g) => fn(g.idx));
     return {
         ...daily,
@@ -149,17 +150,24 @@ function aggregateBars(daily, unit) {
         turnover: pick(sum(daily.turnover)),
         foreign: pick(sum(daily.foreign)),
         trust: pick(sum(daily.trust)),
-        dealer: pick(sum(daily.dealer))
+        dealer: pick(sum(daily.dealer)),
+        margin: pick(last(daily.margin)),
+        short: pick(last(daily.short))
     };
 }
 
-// 三大法人買賣超（張，data/chip 的 insti）依日期對到日 K；沒有籌碼檔或該日沒資料記為 null
-function attachInsti(daily, chip) {
-    const insti = chip && chip.insti;
-    if (!daily.date || !insti) return daily;
-    const at = new Map(insti.date.map((d, i) => [d, i]));
-    const pick = (key) => daily.date.map((d) => (at.has(d) ? insti[key][at.get(d)] : null));
-    return { ...daily, foreign: pick('foreign'), trust: pick('trust'), dealer: pick('dealer') };
+// 盤後籌碼（data/chip）依日期對到日 K：法人買賣超（insti）、融資券餘額（margin），單位皆為張
+// 沒有籌碼檔或該日沒資料記為 null
+function attachChip(daily, chip) {
+    if (!daily.date || !chip) return daily;
+    const out = { ...daily };
+    [['insti', ['foreign', 'trust', 'dealer']], ['margin', ['margin', 'short']]].forEach(([name, keys]) => {
+        const ds = chip[name];
+        if (!ds) return;
+        const at = new Map(ds.date.map((d, i) => [d, i]));
+        keys.forEach((k) => { out[k] = daily.date.map((d) => (at.has(d) ? ds[k][at.get(d)] : null)); });
+    });
+    return out;
 }
 
 // 外資連買 / 連賣：從最新一筆往前數同方向（買超 > 0、賣超 < 0）的天數，遇到 0 或無資料即中斷

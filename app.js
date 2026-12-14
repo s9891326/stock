@@ -42,12 +42,15 @@ const SAR_COLOR = '#f5a623';
 // 門檻約取各週期前 5～10% 的 K 棒；60 分 K 單根成交額小、波動大，門檻較高
 const BIG_BUY_DIFF_PCT = { daily: 20, hourly: 40 };
 const SIGNAL_COLOR = '#facc15';
-const SUB_CHARTS = ['volume', 'kd', 'macd', 'rsi', 'insti'];
+const SUB_CHARTS = ['volume', 'kd', 'macd', 'rsi', 'insti', 'margin'];
 const INSTI_SERIES = [
     { key: 'foreign', name: '外資', color: '#60a5fa' },
     { key: 'trust', name: '投信', color: '#fb923c' },
     { key: 'dealer', name: '自營商', color: '#e879f9' }
 ];
+const MARGIN_COLOR = '#60a5fa';
+const SHORT_COLOR = '#fb923c';
+const RATIO_COLOR = '#a3e635';
 let chartPrefs = loadPrefs();
 
 function loadPrefs() {
@@ -506,8 +509,8 @@ function loadStockData(silent = false) {
         loadChip(currentStockCode)
     ])
         .then(([raw, chip]) => {
-            // 法人是日資料，只對到日 K（週 / 月 K 由日 K 聚合時加總）
-            const data = TIMEFRAMES[currentTimeframe].path === '1d' ? attachInsti(raw, chip) : raw;
+            // 籌碼是日資料，只對到日 K（週 / 月 K 由日 K 聚合）
+            const data = TIMEFRAMES[currentTimeframe].path === '1d' ? attachChip(raw, chip) : raw;
             const group = TIMEFRAMES[currentTimeframe].group;
             if (group && !data.date) {
                 throw new Error(`${timeframeLabel} 需要含日期的日 K 資料，等下次排程更新後即可使用。`);
@@ -830,6 +833,26 @@ function buildSubChart(type, data) {
                 : INSTI_SERIES.map((s) => `<span style="color:${s.color}">${s.name}</span> ${signed(values(s.key)[i])}`).join('　') + ' 張')
         };
     }
+    if (type === 'margin') {
+        // 融資 / 融券餘額（張）用左軸；券資比（%）尺度不同，用右軸
+        const margin = data.margin || [];
+        const short = data.short || [];
+        const ratio = margin.map((m, i) => (m && short[i] != null ? (short[i] / m) * 100 : null));
+        const has = margin.some((v) => v != null);
+        const lots = (v) => (v == null ? '-' : v.toLocaleString());
+        return {
+            name: data.timeframe === '60m' ? '融資券(僅日K以上)' : has ? '融資券(張)' : '融資券(尚無資料)',
+            rightAxis: '券資比(%)',
+            series: [
+                line('融資', margin, MARGIN_COLOR),
+                line('融券', short, SHORT_COLOR),
+                line('券資比', ratio, RATIO_COLOR, { yAxisIndex: 3, lineStyle: { width: 1.2, color: RATIO_COLOR, type: 'dashed' } })
+            ],
+            tooltip: (i) => (margin[i] == null ? '融資券 無資料'
+                : `<span style="color:${MARGIN_COLOR}">融資</span> ${lots(margin[i])}　<span style="color:${SHORT_COLOR}">融券</span> ${lots(short[i])} 張　`
+                + `<span style="color:${RATIO_COLOR}">券資比</span> ${fmt2(ratio[i])}%`)
+        };
+    }
     // 成交量：舊格式資料檔沒有 volume，等完整重建補齊
     const volume = Array.isArray(data.volume) ? data.volume : [];
     const hasVolume = volume.some((v) => v != null);
@@ -1003,7 +1026,18 @@ function renderProfessionalChart(data, timeframeLabel) {
                 nameTextStyle: { color: '#aaa', align: 'left' },
                 axisLabel: { color: '#aaa', formatter: kFormatter },
                 splitLine: { lineStyle: { color: '#222' } }
-            }
+            },
+            ...(sub.rightAxis ? [{
+                type: 'value',
+                gridIndex: 2,
+                position: 'right',
+                name: sub.rightAxis,
+                scale: true,
+                splitNumber: 2,
+                nameTextStyle: { color: '#aaa', align: 'right' },
+                axisLabel: { color: '#aaa' },
+                splitLine: { show: false }
+            }] : [])
         ],
         series: [
             {
