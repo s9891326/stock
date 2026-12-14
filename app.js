@@ -761,16 +761,30 @@ function renderQuoteBar(daily, chip) {
             ${stat('52 週低', q.low52)}
             ${stat('距 52 週高', `${q.fromHigh52Pct.toFixed(2)}%`)}
             ${foreignStat(calcForeignStreak(chip), daily, stat)}
+            ${valuationStats(calcValuation(chip), daily, stat)}
         </div>`;
 }
 
-// 外資連買 / 連賣；法人晚上才公布，資料日期落後於最新 K 棒時在標籤註明日期
+// 盤後資料晚上才公布，資料日期落後於最新 K 棒時在標籤註明日期（如「外資 12/10」）
+function chipLabel(name, date, daily) {
+    const lastDate = daily.date ? daily.date[daily.date.length - 1] : null;
+    return date === lastDate ? name : `${name} ${date.slice(5).replace('-', '/')}`;
+}
+
+// 外資連買 / 連賣
 function foreignStat(s, daily, stat) {
     if (!s) return '';
-    const lastDate = daily.date ? daily.date[daily.date.length - 1] : null;
-    const label = s.date === lastDate ? '外資' : `外資 ${s.date.slice(5).replace('-', '/')}`;
+    const label = chipLabel('外資', s.date, daily);
     if (!s.dir) return stat(label, s.net == null ? '-' : '持平');
     return stat(label, `${s.dir > 0 ? '連買' : '連賣'} ${s.days} 日`, s.dir > 0 ? UP_COLOR : DOWN_COLOR);
+}
+
+// 本益比 / 殖利率 / 淨值比（證交所 / 櫃買每日公布）；虧損公司無本益比顯示「-」
+function valuationStats(v, daily, stat) {
+    if (!v) return '';
+    return stat(chipLabel('本益比', v.date, daily), v.pe ?? '-')
+        + stat(chipLabel('殖利率', v.date, daily), v.yield == null ? '-' : `${v.yield}%`)
+        + stat(chipLabel('淨值比', v.date, daily), v.pb ?? '-');
 }
 
 // 副圖：回傳軸名稱、series 與提示框文字

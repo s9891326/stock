@@ -182,6 +182,15 @@ function calcForeignStreak(chip) {
     return { date: insti.date[last], dir, days, net: f[last] };
 }
 
+// 評價指標：最新一筆本益比 / 淨值比 / 殖利率；沒有籌碼檔或三者皆無（如 ETF）回傳 null
+function calcValuation(chip) {
+    const v = chip && chip.valuation;
+    if (!v || !v.date.length) return null;
+    const last = v.date.length - 1;
+    const out = { date: v.date[last], pe: v.pe[last], pb: v.pb[last], yield: v.yield[last] };
+    return out.pe == null && out.pb == null && out.yield == null ? null : out;
+}
+
 // 報價摘要：最新一根日 K 的行情與 52 週高低（原始價格）
 // 除權息當天漲跌改與參考價比較（與官方漲跌幅、側邊清單相同）
 function calcQuoteSummary(daily, events) {
