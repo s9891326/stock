@@ -18,7 +18,10 @@ let sortable = null;
 
 const TIMEFRAMES = {
     '60m': { label: '60分K', badge: '60分', path: '60m' },
-    '1d': { label: '日K', badge: '日K', path: '1d' }
+    '1d': { label: '日K', badge: '日K', path: '1d' },
+    // 週 K / 月 K 由日 K 在前端聚合（aggregateBars）
+    '1w': { label: '週K', badge: '週K', path: '1d', group: 'week' },
+    '1mo': { label: '月K', badge: '月K', path: '1d', group: 'month' }
 };
 
 let currentStockCode = '';
@@ -496,12 +499,17 @@ function loadStockData(silent = false) {
             return response.json();
         })
         .then((data) => {
+            const group = TIMEFRAMES[currentTimeframe].group;
+            if (group && !data.date) {
+                throw new Error(`${timeframeLabel} 需要含日期的日 K 資料，等下次排程更新後即可使用。`);
+            }
             const name = data.name || STOCK_NAMES[data.code] || '';
             const finalDisplayName = name ? `${data.code} ${name}` : data.code;
-            const finalTimeframeLabel = data.timeframe_label || timeframeLabel;
+            const finalTimeframeLabel = group ? timeframeLabel : (data.timeframe_label || timeframeLabel);
             titleEl.innerText = `${finalDisplayName} ${finalTimeframeLabel}`;
             const updated = data.updated_at ? ` | 更新：${data.updated_at}` : '';
-            subtitleEl.innerText = `共 ${data.timeline.length} 根 K 線 | 大戶力道單位：張${updated}`;
+            const count = group ? aggregateBars(data, group).timeline.length : data.timeline.length;
+            subtitleEl.innerText = `共 ${count} 根 K 線 | 大戶力道單位：張${updated}`;
             updateStatusBadge(data.updated_at);
             lastChart = { data, label: finalTimeframeLabel };
             renderProfessionalChart(data, finalTimeframeLabel);
@@ -799,6 +807,8 @@ function buildSubChart(type, data) {
 function renderProfessionalChart(data, timeframeLabel) {
     const chartDom = document.getElementById('chart-container');
     if (chartPrefs.adjusted) data = adjustPrices(data, EX_RIGHTS[data.code] || []);
+    const group = TIMEFRAMES[currentTimeframe].group;
+    if (group) data = aggregateBars(data, group);  // 先還原再聚合
 
     if (!myChart) {
         myChart = echarts.init(chartDom);

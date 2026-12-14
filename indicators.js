@@ -117,6 +117,39 @@ function adjustPrices(data, events) {
     return { ...data, open: scale(data.open), high: scale(data.high), low: scale(data.low), close: scale(data.close) };
 }
 
+// 日 K 聚合成週 K（週一～週日為一週）/ 月 K：開取第一天、收取最後一天、高低取極值
+// 成交量與大戶金額加總，期間內有任何一天沒資料就記為 null（避免只算到部分天數）
+// 須在 adjustPrices 之後呼叫：除權息日可能落在週 / 月中間
+function aggregateBars(daily, unit) {
+    const keyOf = (d) => {
+        if (unit === 'month') return d.slice(0, 7);
+        const t = Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
+        return new Date(t - ((new Date(t).getUTCDay() + 6) % 7) * 86400e3).toISOString().slice(0, 10);  // 該週週一
+    };
+    const groups = [];
+    daily.date.forEach((d, i) => {
+        const key = keyOf(d);
+        if (!groups.length || groups[groups.length - 1].key !== key) groups.push({ key, idx: [] });
+        groups[groups.length - 1].idx.push(i);
+    });
+    const sum = (arr) => (idx) => (!arr || idx.some((i) => arr[i] == null) ? null : idx.reduce((s, i) => s + arr[i], 0));
+    const pick = (fn) => groups.map((g) => fn(g.idx));
+    return {
+        ...daily,
+        timeline: groups.map((g) => (unit === 'month' ? g.key.replace('-', '/') : daily.date[g.idx[0]].replaceAll('-', '/'))),
+        date: pick((idx) => daily.date[idx[0]]),
+        open: pick((idx) => daily.open[idx[0]]),
+        high: pick((idx) => Math.max(...idx.map((i) => daily.high[i]))),
+        low: pick((idx) => Math.min(...idx.map((i) => daily.low[i]))),
+        close: pick((idx) => daily.close[idx[idx.length - 1]]),
+        volume: pick(sum(daily.volume)),
+        force: pick(sum(daily.force)),
+        big_buy: pick(sum(daily.big_buy)),
+        big_sell: pick(sum(daily.big_sell)),
+        turnover: pick(sum(daily.turnover))
+    };
+}
+
 // 報價摘要：最新一根日 K 的行情與 52 週高低（原始價格）
 // 除權息當天漲跌改與參考價比較（與官方漲跌幅、側邊清單相同）
 function calcQuoteSummary(daily, events) {
