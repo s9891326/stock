@@ -312,6 +312,7 @@ function switchView(view) {
     document.querySelector('.timeframe-toggle').style.display = view === 'kline' ? '' : 'none';
     document.getElementById('indicator-bar').style.display = view === 'kline' ? '' : 'none';
     document.getElementById('quote-bar').style.display = view === 'kline' ? '' : 'none';
+    document.getElementById('ext-links').style.display = ['kline', 'fundamental'].includes(view) ? '' : 'none';
     document.getElementById('chart-container').style.display = view === 'backtest' ? 'none' : '';
     document.getElementById('backtest-view').hidden = view !== 'backtest';
     document.getElementById('error-msg').style.display = 'none';
@@ -450,6 +451,7 @@ function loadFundamental() {
     const subtitleEl = document.getElementById('subtitle');
     errorEl.style.display = 'none';
     document.getElementById('title').innerText = `${code} ${STOCK_NAMES[code] || ''} 基本面`;
+    renderExtLinks(code);
     if (code.startsWith('00')) {
         subtitleEl.innerText = 'ETF 沒有月營收與財報資料';
         if (myChart) myChart.clear();
@@ -623,6 +625,15 @@ function updateStatusBadge(updatedAt) {
         : `最後更新 ${updatedAt}`;
 }
 
+// 個股外部連結：只導連結不抓內容；ETF 在觀測站沒有公司資料，只放新聞
+function renderExtLinks(code) {
+    const link = (url, text) => `<a href="${url}" target="_blank" rel="noopener">${text} ↗</a>`;
+    document.getElementById('ext-links').innerHTML = [
+        code.startsWith('00') ? '' : link(`https://mops.twse.com.tw/mops/#/web/t146sb05?companyId=${code}`, '觀測站重大訊息'),
+        link(`https://tw.stock.yahoo.com/quote/${code}/news`, 'Yahoo 新聞')
+    ].join('');
+}
+
 function loadStockData(silent = false) {
     const errorEl = document.getElementById('error-msg');
     const subtitleEl = document.getElementById('subtitle');
@@ -640,6 +651,7 @@ function loadStockData(silent = false) {
         subtitleEl.innerText = '載入資料中...';
         titleEl.innerText = `${displayName} ${timeframeLabel}`;
         document.getElementById('quote-bar').innerHTML = '';
+        renderExtLinks(currentStockCode);
     }
 
     Promise.all([

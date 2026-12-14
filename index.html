@@ -336,6 +336,21 @@
             margin: 0;
         }
 
+        .ext-links {
+            display: flex;
+            gap: 14px;
+            font-size: 12px;
+        }
+
+        .ext-links a {
+            color: #60a5fa;
+            text-decoration: none;
+        }
+
+        .ext-links a:hover {
+            text-decoration: underline;
+        }
+
         .toolbar {
             display: flex;
             align-items: center;
@@ -741,6 +756,7 @@
                 <div class="title-area">
                     <h1 id="title">持股 K 線監控</h1>
                     <div id="subtitle" class="subtitle">載入資料中...</div>
+                    <div id="ext-links" class="ext-links"></div>
                 </div>
                 <div class="toolbar">
                     <div class="view-toggle" aria-label="切換檢視">
