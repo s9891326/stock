@@ -296,6 +296,7 @@ function switchView(view) {
     });
     document.querySelector('.timeframe-toggle').style.display = view === 'kline' ? '' : 'none';
     document.getElementById('indicator-bar').style.display = view === 'kline' ? '' : 'none';
+    document.getElementById('quote-bar').style.display = view === 'kline' ? '' : 'none';
     document.getElementById('chart-container').style.display = view === 'backtest' ? 'none' : '';
     document.getElementById('backtest-view').hidden = view !== 'backtest';
     document.getElementById('error-msg').style.display = 'none';
@@ -484,6 +485,7 @@ function loadStockData(silent = false) {
         errorEl.innerText = '';
         subtitleEl.innerText = '載入資料中...';
         titleEl.innerText = `${displayName} ${timeframeLabel}`;
+        document.getElementById('quote-bar').innerHTML = '';
     }
 
     fetch(getDataUrl(currentStockCode, currentTimeframe), { cache: 'no-store' })
@@ -503,6 +505,11 @@ function loadStockData(silent = false) {
             updateStatusBadge(data.updated_at);
             lastChart = { data, label: finalTimeframeLabel };
             renderProfessionalChart(data, finalTimeframeLabel);
+            if (data.timeframe === '1d') {
+                renderQuoteBar(data);
+            } else {
+                loadQuoteBar(data.code);
+            }
             if (zoom) {
                 myChart.dispatchAction({ type: 'dataZoom', start: zoom.start, end: zoom.end });
             }
@@ -695,6 +702,39 @@ const round2 = (v) => (v == null ? '-' : Number(v.toFixed(2)));
 const fmt2 = (v) => (v == null ? '-' : v.toFixed(2));
 const kFormatter = (val) => (Math.abs(val) >= 1000 ? `${val / 1000}K` : val);
 const money = (v) => (v >= 1e8 ? `${(v / 1e8).toFixed(2)} 億` : `${Math.round(v / 1e4)} 萬`);
+
+// 報價摘要列：一律用日 K 計算，看 60 分 K 時另外抓日 K
+function loadQuoteBar(code) {
+    fetch(getDataUrl(code, '1d'), { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((daily) => { if (daily) renderQuoteBar(daily); })
+        .catch(() => {});  // 摘要列抓不到時不影響 K 線
+}
+
+function renderQuoteBar(daily) {
+    if (daily.code !== currentStockCode) return;  // 快速切換股票時，忽略較晚回來的舊資料
+    const q = calcQuoteSummary(daily, EX_RIGHTS[daily.code] || []);
+    const colorOf = (v) => (q.base == null || v === q.base ? '#e1e1e6' : v > q.base ? UP_COLOR : DOWN_COLOR);
+    const sign = q.change > 0 ? '+' : '';
+    const stat = (label, value, color = '#e1e1e6') =>
+        `<div class="quote-stat"><span>${label}</span><b style="color:${color}">${value}</b></div>`;
+    document.getElementById('quote-bar').innerHTML = `
+        <div class="quote-price" style="color:${colorOf(q.close)}">
+            ${q.close}
+            ${q.change == null ? '' : `<small>${sign}${q.change.toFixed(2)} (${sign}${q.changePct.toFixed(2)}%)</small>`}
+        </div>
+        <div class="quote-stats">
+            ${stat('日期', q.label)}
+            ${stat('開盤', q.open, colorOf(q.open))}
+            ${stat('最高', q.high, colorOf(q.high))}
+            ${stat('最低', q.low, colorOf(q.low))}
+            ${stat(q.isExDate ? '參考價' : '昨收', q.base ?? '-')}
+            ${stat('成交量', q.volume == null ? '-' : `${q.volume.toLocaleString()} 張`)}
+            ${stat('52 週高', q.high52)}
+            ${stat('52 週低', q.low52)}
+            ${stat('距 52 週高', `${q.fromHigh52Pct.toFixed(2)}%`)}
+        </div>`;
+}
 
 // 副圖：回傳軸名稱、series 與提示框文字
 function buildSubChart(type, data) {

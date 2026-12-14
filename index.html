@@ -376,6 +376,54 @@
         }
 
         /* 指標列：主圖疊加指標開關 + 副圖切換 */
+        .quote-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px 28px;
+            margin: -8px 0 16px;
+            flex-shrink: 0;
+        }
+
+        .quote-bar:empty {
+            display: none;
+        }
+
+        .quote-price {
+            display: flex;
+            align-items: baseline;
+            gap: 10px;
+            font-size: 28px;
+            font-weight: 700;
+        }
+
+        .quote-price small {
+            font-size: 14px;
+            font-weight: 600;
+        }
+
+        .quote-stats {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px 22px;
+        }
+
+        .quote-stat {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            font-size: 12px;
+        }
+
+        .quote-stat span {
+            color: #8a8a9e;
+        }
+
+        .quote-stat b {
+            font-size: 13px;
+            font-weight: 600;
+        }
+
         .indicator-bar {
             display: flex;
             flex-wrap: wrap;
@@ -710,6 +758,7 @@
                     </div>
                 </div>
             </div>
+            <div class="quote-bar" id="quote-bar"></div>
             <div class="indicator-bar" id="indicator-bar">
                 <div class="indicator-group">
                     <span class="indicator-label">主圖</span>

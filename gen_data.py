@@ -10,7 +10,7 @@ import shioaji as sj
 from config import *
 
 LOOKBACK_DAYS = 60  # 逐筆 tick 期間：大戶力道與 60 分 K
-HISTORY_DAYS = 360  # 日 K 歷史期間（1 分 K 聚合，比 tick 省流量）
+HISTORY_DAYS = 371  # 日 K 歷史期間（1 分 K 聚合，比 tick 省流量）；52 週 + 1 週緩衝，供 52 週高低
 BIG_ORDER_VALUE = 5_000_000  # 單筆主動單(掃單還原後)成交金額 >= 500 萬視為大戶單
 TW_TZ = datetime.timezone(datetime.timedelta(hours=8))  # CI 主機為 UTC，更新時間需轉台灣時間
 EX_RIGHTS_PATH = "data/ex_rights.json"

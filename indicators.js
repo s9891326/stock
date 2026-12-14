@@ -116,3 +116,30 @@ function adjustPrices(data, events) {
     const scale = (arr) => arr.map((v, i) => (v == null ? v : Math.round(v * mult[i] * 100) / 100));
     return { ...data, open: scale(data.open), high: scale(data.high), low: scale(data.low), close: scale(data.close) };
 }
+
+// 報價摘要：最新一根日 K 的行情與 52 週高低（原始價格）
+// 除權息當天漲跌改與參考價比較（與官方漲跌幅、側邊清單相同）
+function calcQuoteSummary(daily, events) {
+    const last = daily.close.length - 1;
+    const date = daily.date ? daily.date[last] : null;
+    const exFactor = (events.find(([d]) => d === date) || [null, 1])[1];
+    const prevClose = last > 0 ? daily.close[last - 1] : null;
+    const base = prevClose == null ? null : Math.round(prevClose * exFactor * 100) / 100;  // 昨收或參考價
+    let start = 0;  // 52 週：最後一根往前 364 天內
+    if (date) {
+        const cutoff = new Date(new Date(date) - 364 * 86400e3).toISOString().slice(0, 10);
+        start = daily.date.findIndex((d) => d >= cutoff);
+    }
+    const close = daily.close[last];
+    const high52 = Math.max(...daily.high.slice(start));
+    return {
+        label: daily.timeline[last],
+        open: daily.open[last], high: daily.high[last], low: daily.low[last], close,
+        volume: daily.volume ? daily.volume[last] : null,
+        base, isExDate: exFactor !== 1,
+        change: base == null ? null : close - base,
+        changePct: base == null ? null : (close / base - 1) * 100,
+        high52, low52: Math.min(...daily.low.slice(start)),
+        fromHigh52Pct: (close / high52 - 1) * 100
+    };
+}
