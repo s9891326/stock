@@ -191,6 +191,30 @@ function calcValuation(chip) {
     return out.pe == null && out.pb == null && out.yield == null ? null : out;
 }
 
+// 季報（data/fundamental 的 quarter）是當年累計值，轉成單季：Q1 即單季，其餘減去同年前一季累計
+// 前一季沒資料時該季為 null；毛利率 / 營益率 = 單季毛利 / 營業利益 ÷ 單季營收（%），金融業等沒有營收時為 null
+function calcQuarterly(q) {
+    if (!q) return [];
+    const at = new Map(q.period.map((p, i) => [p, i]));
+    const single = (key, i) => {
+        const p = q.period[i];
+        const cur = q[key][i];
+        if (cur == null || p.endsWith('Q1')) return cur;
+        const j = at.get(`${p.slice(0, 4)}Q${Number(p.slice(-1)) - 1}`);
+        return j == null || q[key][j] == null ? null : cur - q[key][j];
+    };
+    const ratio = (a, b) => (a == null || !b ? null : (a / b) * 100);
+    return q.period.map((period, i) => {
+        const revenue = single('revenue', i);
+        return {
+            period,
+            eps: single('eps', i),
+            gross: ratio(single('gross', i), revenue),
+            operating: ratio(single('operating', i), revenue)
+        };
+    });
+}
+
 // 報價摘要：最新一根日 K 的行情與 52 週高低（原始價格）
 // 除權息當天漲跌改與參考價比較（與官方漲跌幅、側邊清單相同）
 function calcQuoteSummary(daily, events) {

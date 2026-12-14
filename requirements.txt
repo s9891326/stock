@@ -3,3 +3,4 @@
 shioaji>=1.5.7,<1.6
 pandas>=2.2,<3
 requests     # gen_data.py 除權息資料、utils/line_notify.py
+lxml         # fetch_fundamental.py 解析公開資訊觀測站表格（pandas.read_html）

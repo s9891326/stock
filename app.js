@@ -283,6 +283,10 @@ function switchStock(code) {
     });
 
     updateUrl();
+    if (currentView === 'fundamental') {
+        loadFundamental();
+        return;
+    }
     if (currentView !== 'kline') {
         switchView('kline');  // 在籌碼輪動 / 回測分頁點個股時切回 K 線
         return;
@@ -299,7 +303,7 @@ function switchTimeframe(timeframe) {
 }
 
 function switchView(view) {
-    if (!['kline', 'rrg', 'backtest'].includes(view)) return;
+    if (!['kline', 'rrg', 'backtest', 'fundamental'].includes(view)) return;
     if (currentView === view) return;
     currentView = view;
     document.querySelectorAll('.view-button').forEach((button) => {
@@ -318,6 +322,8 @@ function switchView(view) {
     if (myChart) myChart.resize();  // 圖表區隱藏期間視窗可能改變大小
     if (view === 'rrg') {
         loadRrgData();
+    } else if (view === 'fundamental') {
+        loadFundamental();
     } else {
         loadStockData();
     }
@@ -430,6 +436,143 @@ function loadRrgData() {
             : '目前無個股落在改善區';
         renderRrgChart(points);
     });
+}
+
+// 基本面分頁：fetch_fundamental.py 輸出的 data/fundamental（公開資訊觀測站的月營收、季報、股利）
+const FUND_COLORS = {
+    revenue: '#60a5fa', yoy: '#f5a623', eps: '#a78bfa',
+    gross: '#34d399', operating: '#f472b6', cash: '#60a5fa', stock: '#fb923c'
+};
+
+function loadFundamental() {
+    const code = currentStockCode;
+    const errorEl = document.getElementById('error-msg');
+    const subtitleEl = document.getElementById('subtitle');
+    errorEl.style.display = 'none';
+    document.getElementById('title').innerText = `${code} ${STOCK_NAMES[code] || ''} 基本面`;
+    if (code.startsWith('00')) {
+        subtitleEl.innerText = 'ETF 沒有月營收與財報資料';
+        if (myChart) myChart.clear();
+        return;
+    }
+    subtitleEl.innerText = '載入資料中...';
+    fetch(`./data/fundamental/${code}.json`, { cache: 'no-store' })
+        .then((r) => {
+            if (!r.ok) throw new Error('尚無基本面資料，等晚上的盤後排程執行 fetch_fundamental.py 後即可使用。');
+            return r.json();
+        })
+        .then((d) => {
+            if (code === currentStockCode && currentView === 'fundamental') renderFundamental(d);
+        })
+        .catch((err) => {
+            if (code !== currentStockCode || currentView !== 'fundamental') return;
+            subtitleEl.innerText = '資料載入失敗';
+            errorEl.innerText = `載入失敗：${err.message}`;
+            errorEl.style.display = 'block';
+            if (myChart) myChart.clear();
+        });
+}
+
+// 四格：月營收 + 年增率、近 8 季 EPS、毛利率 / 營益率、歷年股利
+function renderFundamental(d) {
+    if (!myChart) {
+        myChart = echarts.init(document.getElementById('chart-container'));
+        window.addEventListener('resize', () => { myChart && myChart.resize(); });
+    }
+
+    const rev = d.revenue || { period: [], revenue: [], yoy: [] };
+    const start = Math.max(0, rev.revenue.findIndex((v) => v != null));  // 去掉上市前的空月份
+    const months = rev.period.slice(start);
+    const revenue = rev.revenue.slice(start).map((v) => (v == null ? null : Math.round(v / 1e3) / 100));  // 千元 → 億元
+    const yoy = rev.yoy.slice(start);
+    const quarters = calcQuarterly(d.quarter).filter((q) => q.eps != null).slice(-8);
+    const div = d.dividend || { year: [], cash: [], stock: [] };
+
+    const lastRev = revenue.length - 1;
+    const lastQ = quarters[quarters.length - 1];
+    const summary = [];
+    if (lastRev >= 0 && revenue[lastRev] != null) {
+        summary.push(`${months[lastRev].replace('-', '/')} 營收 ${revenue[lastRev].toLocaleString()} 億`
+            + (yoy[lastRev] == null ? '' : `（年增 ${yoy[lastRev].toFixed(2)}%）`));
+    }
+    if (lastQ) summary.push(`${lastQ.period} EPS ${lastQ.eps.toFixed(2)} 元`);
+    summary.push('資料來源：公開資訊觀測站');
+    document.getElementById('subtitle').innerText = summary.join(' | ');
+
+    const cell = (col, row) => ({
+        left: col ? '56%' : '6%', width: '38%', top: row ? '58%' : '10%', height: '30%', containLabel: false
+    });
+    const title = (text, col, row, empty, note = '') => ({
+        text, subtext: empty ? '尚無資料' : note, left: col ? '56%' : '6%', top: row ? '50%' : '2%',
+        textStyle: { color: '#ddd', fontSize: 13 }, subtextStyle: { color: '#888' }
+    });
+    const legend = (data, col, row) => ({
+        data, right: col ? '6%' : '56%', top: row ? '50%' : '2%', textStyle: { color: '#ccc' }
+    });
+    const category = (gridIndex, data, format) => ({
+        type: 'category', gridIndex, data, axisLabel: { color: '#aaa', formatter: format },
+        axisLine: { lineStyle: { color: '#444' } }
+    });
+    const value = (gridIndex, extra = {}) => ({
+        type: 'value', gridIndex, axisLabel: { color: '#aaa' }, splitLine: { lineStyle: { color: '#222' } }, ...extra
+    });
+    const fmt = (unit) => (v) => (v == null ? '-' : `${Number(v.toFixed(2)).toLocaleString()}${unit}`);
+    const line = (name, data, color, xAxisIndex, yAxisIndex, unit) => ({
+        name, type: 'line', xAxisIndex, yAxisIndex, data, symbolSize: 5, connectNulls: false,
+        lineStyle: { color, width: 1.5 }, itemStyle: { color }, tooltip: { valueFormatter: fmt(unit) }
+    });
+    const bar = (name, data, color, xAxisIndex, yAxisIndex, unit, extra = {}) => ({
+        name, type: 'bar', xAxisIndex, yAxisIndex, data, barMaxWidth: 28,
+        itemStyle: { color }, tooltip: { valueFormatter: fmt(unit) }, ...extra
+    });
+
+    const option = {
+        backgroundColor: '#12121a',
+        tooltip: {
+            trigger: 'axis',
+            backgroundColor: 'rgba(30, 30, 40, 0.92)',
+            borderColor: '#444',
+            textStyle: { color: '#fff' }
+        },
+        title: [
+            title('月營收（億元）與年增率（%）', 0, 0, !months.length),
+            title('近 8 季 EPS（元，單季）', 1, 0, !quarters.length),
+            title('毛利率 / 營益率（%，單季）', 0, 1, !quarters.length),
+            title('歷年股利（元）', 1, 1, !div.year.length, '依股利所屬年度')
+        ],
+        legend: [
+            legend(['月營收', '年增率'], 0, 0),
+            legend(['毛利率', '營益率'], 0, 1),
+            legend(['現金股利', '股票股利'], 1, 1)
+        ],
+        grid: [cell(0, 0), cell(1, 0), cell(0, 1), cell(1, 1)],
+        xAxis: [
+            category(0, months, (p) => p.slice(2).replace('-', '/')),
+            category(1, quarters.map((q) => q.period), (p) => p.slice(2)),
+            category(2, quarters.map((q) => q.period), (p) => p.slice(2)),
+            category(3, div.year.map(String))
+        ],
+        yAxis: [
+            value(0),
+            value(0, { position: 'right', splitLine: { show: false }, axisLabel: { color: '#aaa', formatter: '{value}%' } }),
+            value(1),
+            value(2, { scale: true, axisLabel: { color: '#aaa', formatter: '{value}%' } }),
+            value(3)
+        ],
+        series: [
+            bar('月營收', revenue, FUND_COLORS.revenue, 0, 0, ' 億'),
+            line('年增率', yoy, FUND_COLORS.yoy, 0, 1, '%'),
+            bar('EPS', quarters.map((q) => Number(q.eps.toFixed(2))), FUND_COLORS.eps, 1, 2, ' 元', {
+                itemStyle: { color: (p) => (p.value < 0 ? DOWN_COLOR : FUND_COLORS.eps) },
+                label: { show: true, position: 'top', color: '#ccc', fontSize: 11 }
+            }),
+            line('毛利率', quarters.map((q) => q.gross), FUND_COLORS.gross, 2, 3, '%'),
+            line('營益率', quarters.map((q) => q.operating), FUND_COLORS.operating, 2, 3, '%'),
+            bar('現金股利', div.cash, FUND_COLORS.cash, 3, 4, ' 元', { stack: 'dividend' }),
+            bar('股票股利', div.stock, FUND_COLORS.stock, 3, 4, ' 元', { stack: 'dividend' })
+        ]
+    };
+    myChart.setOption(option, true);
 }
 
 function getDataUrl(code, timeframe) {
@@ -548,7 +691,7 @@ function loadStockData(silent = false) {
 
 // 每 60 秒自動刷新目前畫面（頁面在背景時不刷新）
 setInterval(() => {
-    if (document.hidden || currentView === 'backtest') return;
+    if (document.hidden || currentView === 'backtest' || currentView === 'fundamental') return;
     if (currentView === 'rrg') loadRrgData();
     else loadStockData(true);
 }, 60000);
@@ -562,7 +705,8 @@ window.addEventListener('popstate', (event) => {
     }
     buildStockList(document.getElementById('stock-search').value);
     updateTimeframeButtons();
-    if (currentView !== 'kline') switchView('kline');
+    if (currentView === 'fundamental') loadFundamental();
+    else if (currentView !== 'kline') switchView('kline');
     else loadStockData();
 });
 

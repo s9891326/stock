@@ -4,7 +4,7 @@ on:
   # 排程改由外部 cron 服務呼叫 workflow_dispatch（GitHub 內建 schedule 會延遲數小時或跳過）：
   #   盤中：台灣 09:07-13:07 每小時，inputs.mode=today
   #   盤後：台灣 14:15，inputs.mode=full（完整重建並 commit 回 repo 作為隔日基準）
-  #   晚上：台灣 21:30，inputs.mode=chip（只抓法人、融資券、本益比等盤後籌碼並 commit）
+  #   晚上：台灣 21:30，inputs.mode=chip（只抓法人、融資券、本益比等盤後籌碼，與月營收、財報、股利等基本面並 commit）
 #   push:
 #     branches: master
 #     # 改觀測名單（網頁編輯會 commit watchlist.json）或前端後立即更新；新股票會自動回補歷史
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'full = 完整重建並 commit；today = 只抓今天；chip = 只抓盤後籌碼並 commit'
+        description: 'full = 完整重建並 commit；today = 只抓今天；chip = 只抓盤後籌碼與基本面並 commit'
         type: choice
         options: [full, today, chip]
         default: full
@@ -70,6 +70,11 @@ jobs:
     - name: Fetch Market Data
       if: inputs.mode == 'chip'
       run: python fetch_market.py
+
+    - name: Fetch Fundamental Data
+      # 與籌碼資料來源不同，籌碼失敗時照樣抓
+      if: (!cancelled() && inputs.mode == 'chip')
+      run: python fetch_fundamental.py
 
     - name: Commit Data (full / chip)
       # chip 中途失敗（網站改版、被擋）時仍保存已抓到的部分，job 照樣標示失敗
