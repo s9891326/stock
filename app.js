@@ -42,7 +42,12 @@ const SAR_COLOR = '#f5a623';
 // 門檻約取各週期前 5～10% 的 K 棒；60 分 K 單根成交額小、波動大，門檻較高
 const BIG_BUY_DIFF_PCT = { daily: 20, hourly: 40 };
 const SIGNAL_COLOR = '#facc15';
-const SUB_CHARTS = ['volume', 'kd', 'macd', 'rsi'];
+const SUB_CHARTS = ['volume', 'kd', 'macd', 'rsi', 'insti'];
+const INSTI_SERIES = [
+    { key: 'foreign', name: '外資', color: '#60a5fa' },
+    { key: 'trust', name: '投信', color: '#fb923c' },
+    { key: 'dealer', name: '自營商', color: '#e879f9' }
+];
 let chartPrefs = loadPrefs();
 
 function loadPrefs() {
@@ -491,14 +496,18 @@ function loadStockData(silent = false) {
         document.getElementById('quote-bar').innerHTML = '';
     }
 
-    fetch(getDataUrl(currentStockCode, currentTimeframe), { cache: 'no-store' })
-        .then((response) => {
+    Promise.all([
+        fetch(getDataUrl(currentStockCode, currentTimeframe), { cache: 'no-store' }).then((response) => {
             if (!response.ok) {
                 throw new Error(`找不到 ${displayName} 的 ${timeframeLabel} 資料，請先執行 gen_data.py 重新產生。`);
             }
             return response.json();
-        })
-        .then((data) => {
+        }),
+        loadChip(currentStockCode)
+    ])
+        .then(([raw, chip]) => {
+            // 法人是日資料，只對到日 K（週 / 月 K 由日 K 聚合時加總）
+            const data = TIMEFRAMES[currentTimeframe].path === '1d' ? attachInsti(raw, chip) : raw;
             const group = TIMEFRAMES[currentTimeframe].group;
             if (group && !data.date) {
                 throw new Error(`${timeframeLabel} 需要含日期的日 K 資料，等下次排程更新後即可使用。`);
@@ -514,9 +523,9 @@ function loadStockData(silent = false) {
             lastChart = { data, label: finalTimeframeLabel };
             renderProfessionalChart(data, finalTimeframeLabel);
             if (data.timeframe === '1d') {
-                renderQuoteBar(data);
+                renderQuoteBar(data, chip);
             } else {
-                loadQuoteBar(data.code);
+                loadQuoteBar(data.code, chip);
             }
             if (zoom) {
                 myChart.dispatchAction({ type: 'dataZoom', start: zoom.start, end: zoom.end });
@@ -712,14 +721,21 @@ const kFormatter = (val) => (Math.abs(val) >= 1000 ? `${val / 1000}K` : val);
 const money = (v) => (v >= 1e8 ? `${(v / 1e8).toFixed(2)} 億` : `${Math.round(v / 1e4)} 萬`);
 
 // 報價摘要列：一律用日 K 計算，看 60 分 K 時另外抓日 K
-function loadQuoteBar(code) {
+function loadQuoteBar(code, chip) {
     fetch(getDataUrl(code, '1d'), { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
-        .then((daily) => { if (daily) renderQuoteBar(daily); })
+        .then((daily) => { if (daily) renderQuoteBar(daily, chip); })
         .catch(() => {});  // 摘要列抓不到時不影響 K 線
 }
 
-function renderQuoteBar(daily) {
+// 盤後籌碼（fetch_market.py 輸出的 data/chip）；還沒有籌碼檔時回傳 null，不影響 K 線
+function loadChip(code) {
+    return fetch(`./data/chip/${code}.json`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+}
+
+function renderQuoteBar(daily, chip) {
     if (daily.code !== currentStockCode) return;  // 快速切換股票時，忽略較晚回來的舊資料
     const q = calcQuoteSummary(daily, EX_RIGHTS[daily.code] || []);
     const colorOf = (v) => (q.base == null || v === q.base ? '#e1e1e6' : v > q.base ? UP_COLOR : DOWN_COLOR);
@@ -741,7 +757,17 @@ function renderQuoteBar(daily) {
             ${stat('52 週高', q.high52)}
             ${stat('52 週低', q.low52)}
             ${stat('距 52 週高', `${q.fromHigh52Pct.toFixed(2)}%`)}
+            ${foreignStat(calcForeignStreak(chip), daily, stat)}
         </div>`;
+}
+
+// 外資連買 / 連賣；法人晚上才公布，資料日期落後於最新 K 棒時在標籤註明日期
+function foreignStat(s, daily, stat) {
+    if (!s) return '';
+    const lastDate = daily.date ? daily.date[daily.date.length - 1] : null;
+    const label = s.date === lastDate ? '外資' : `外資 ${s.date.slice(5).replace('-', '/')}`;
+    if (!s.dir) return stat(label, s.net == null ? '-' : '持平');
+    return stat(label, `${s.dir > 0 ? '連買' : '連賣'} ${s.days} 日`, s.dir > 0 ? UP_COLOR : DOWN_COLOR);
 }
 
 // 副圖：回傳軸名稱、series 與提示框文字
@@ -787,6 +813,21 @@ function buildSubChart(type, data) {
             name: 'RSI', min: 0, max: 100,
             series: [line('RSI6', rsi6, '#f5d76e', guides(30, 70)), line('RSI12', rsi12, '#c084fc')],
             tooltip: (i) => `RSI6 ${fmt2(rsi6[i])}　RSI12 ${fmt2(rsi12[i])}`
+        };
+    }
+    if (type === 'insti') {
+        // 三色堆疊：買超往上、賣超往下各自堆疊
+        const values = (key) => data[key] || [];
+        const hasInsti = INSTI_SERIES.some((s) => values(s.key).some((v) => v != null));
+        const signed = (v) => (v == null ? '-' : `${v > 0 ? '+' : ''}${v.toLocaleString()}`);
+        return {
+            name: data.timeframe === '60m' ? '法人(僅日K以上)' : hasInsti ? '法人(張)' : '法人(尚無資料)',
+            series: INSTI_SERIES.map((s) => ({
+                name: s.name, type: 'bar', stack: 'insti', xAxisIndex: 2, yAxisIndex: 2,
+                data: values(s.key), itemStyle: { color: s.color }
+            })),
+            tooltip: (i) => (INSTI_SERIES.every((s) => values(s.key)[i] == null) ? '法人 無資料'
+                : INSTI_SERIES.map((s) => `<span style="color:${s.color}">${s.name}</span> ${signed(values(s.key)[i])}`).join('　') + ' 張')
         };
     }
     // 成交量：舊格式資料檔沒有 volume，等完整重建補齊

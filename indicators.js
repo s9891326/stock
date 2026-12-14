@@ -146,8 +146,32 @@ function aggregateBars(daily, unit) {
         force: pick(sum(daily.force)),
         big_buy: pick(sum(daily.big_buy)),
         big_sell: pick(sum(daily.big_sell)),
-        turnover: pick(sum(daily.turnover))
+        turnover: pick(sum(daily.turnover)),
+        foreign: pick(sum(daily.foreign)),
+        trust: pick(sum(daily.trust)),
+        dealer: pick(sum(daily.dealer))
     };
+}
+
+// 三大法人買賣超（張，data/chip 的 insti）依日期對到日 K；沒有籌碼檔或該日沒資料記為 null
+function attachInsti(daily, chip) {
+    const insti = chip && chip.insti;
+    if (!daily.date || !insti) return daily;
+    const at = new Map(insti.date.map((d, i) => [d, i]));
+    const pick = (key) => daily.date.map((d) => (at.has(d) ? insti[key][at.get(d)] : null));
+    return { ...daily, foreign: pick('foreign'), trust: pick('trust'), dealer: pick('dealer') };
+}
+
+// 外資連買 / 連賣：從最新一筆往前數同方向（買超 > 0、賣超 < 0）的天數，遇到 0 或無資料即中斷
+function calcForeignStreak(chip) {
+    const insti = chip && chip.insti;
+    if (!insti || !insti.date.length) return null;
+    const f = insti.foreign;
+    const last = f.length - 1;
+    const dir = Math.sign(f[last] || 0);
+    let days = 0;
+    for (let i = last; i >= 0 && dir && Math.sign(f[i] || 0) === dir; i--) days++;
+    return { date: insti.date[last], dir, days, net: f[last] };
 }
 
 // 報價摘要：最新一根日 K 的行情與 52 週高低（原始價格）
