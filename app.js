@@ -669,7 +669,7 @@ function renderRrgChart(points) {
 function buildSignalMarks(data, signals) {
     const marks = [];
     signals.forEach((s, i) => {
-        const x = data.timeline[i];
+        const x = i;  // 用索引定位：歷史超過一年時 MM/DD 標籤會重複
         if (s.flip === 'up') {
             marks.push({ coord: [x, data.low[i]], symbol: 'arrow', symbolSize: 10, symbolOffset: [0, 14], itemStyle: { color: UP_COLOR } });
         } else if (s.flip === 'down') {

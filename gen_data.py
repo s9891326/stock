@@ -8,16 +8,15 @@ import shioaji as sj
 from config import *
 
 LOOKBACK_DAYS = 60  # 逐筆 tick 期間：大戶力道與 60 分 K
-# 日 K 歷史期間（1 分 K 聚合，比 tick 省流量）；需 < 365 天，避免 "MM/DD" 標籤跨年重複
-HISTORY_DAYS = 360
+HISTORY_DAYS = 360  # 日 K 歷史期間（1 分 K 聚合，比 tick 省流量）
 BIG_ORDER_VALUE = 5_000_000  # 單筆主動單(掃單還原後)成交金額 >= 500 萬視為大戶單
 TW_TZ = datetime.timezone(datetime.timedelta(hours=8))  # CI 主機為 UTC，更新時間需轉台灣時間
 
 
 def merge_payload(old, new):
     """用 new 的日期取代 old 中同日期的 K 棒，其餘 K 棒保留。"""
-    new_days = {t[:5] for t in new["timeline"]}  # 標籤開頭皆為 "MM/DD"
-    keep = [i for i, t in enumerate(old["timeline"]) if t[:5] not in new_days]
+    new_days = set(new["date"])
+    keep = [i for i, d in enumerate(old["date"]) if d not in new_days]
     merged = dict(new)
     for k, v in new.items():
         if isinstance(v, list):
@@ -27,12 +26,29 @@ def merge_payload(old, new):
     return merged
 
 
+def infer_dates(timeline, today):
+    """舊格式檔只有 "MM/DD" 標籤：從最後一根往前推年份（舊檔期間 < 1 年，往前遇到月日變大即跨年）。"""
+    year = today.year if timeline[-1][:5] <= today.strftime("%m/%d") else today.year - 1
+    dates, prev = [], None
+    for label in reversed(timeline):
+        md = label[:5]
+        if prev is not None and md > prev:
+            year -= 1
+        prev = md
+        dates.append(f"{year}-{md.replace('/', '-')}")
+    return dates[::-1]
+
+
 def load_payload(code, timeframe):
     path = f"data/{timeframe}/{code}.json"
     if not os.path.exists(path):
         return None
     with open(path, encoding="utf-8") as f:
-        return json.load(f)
+        payload = json.load(f)
+    # 舊格式檔沒有 date 欄位；全部資料完整重建過一次後，這段與 infer_dates 可刪除
+    if "date" not in payload and payload["timeline"]:
+        payload["date"] = infer_dates(payload["timeline"], datetime.date.today())
+    return payload
 
 
 def has_history(code):
@@ -72,7 +88,8 @@ def build_chart_payload(code, contract, df, timeframe):
         "timeframe": timeframe,
         "timeframe_label": label,
         "updated_at": datetime.datetime.now(TW_TZ).strftime("%m/%d %H:%M"),
-        "timeline": timeline,
+        "timeline": timeline,  # 圖表顯示用標籤，不含年份
+        "date": df.index.strftime("%Y-%m-%d").tolist(),  # 對齊、合併資料用
         "open": df["open"].tolist(),
         "high": df["high"].tolist(),
         "low": df["low"].tolist(),
