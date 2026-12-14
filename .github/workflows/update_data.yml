@@ -4,6 +4,7 @@ on:
   # 排程改由外部 cron 服務呼叫 workflow_dispatch（GitHub 內建 schedule 會延遲數小時或跳過）：
   #   盤中：台灣 09:07-13:07 每小時，inputs.mode=today
   #   盤後：台灣 14:15，inputs.mode=full（完整重建並 commit 回 repo 作為隔日基準）
+  #   晚上：台灣 21:30，inputs.mode=chip（只抓法人、融資券、本益比等盤後籌碼並 commit）
 #   push:
 #     branches: master
 #     # 改觀測名單（網頁編輯會 commit watchlist.json）或前端後立即更新；新股票會自動回補歷史
@@ -11,9 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'full = 完整重建並 commit；today = 只抓今天'
+        description: 'full = 完整重建並 commit；today = 只抓今天；chip = 只抓盤後籌碼並 commit'
         type: choice
-        options: [full, today]
+        options: [full, today, chip]
         default: full
 
 permissions:
@@ -50,6 +51,7 @@ jobs:
         pip install -r requirements.txt
 
     - name: Generate Data
+      if: inputs.mode != 'chip'
       env:
         API_KEY: ${{ secrets.SHIOAJI_API_KEY }}
         SECRET_KEY: ${{ secrets.SHIOAJI_SECRET_KEY }}
@@ -62,10 +64,16 @@ jobs:
         fi
 
     - name: Backtest
+      if: inputs.mode != 'chip'
       run: python backtest.py
 
-    - name: Commit Data (full rebuild only)
-      if: env.FULL_REBUILD == 'true'
+    - name: Fetch Market Data
+      if: inputs.mode == 'chip'
+      run: python fetch_market.py
+
+    - name: Commit Data (full / chip)
+      # chip 中途失敗（網站改版、被擋）時仍保存已抓到的部分，job 照樣標示失敗
+      if: (success() && env.FULL_REBUILD == 'true') || (!cancelled() && inputs.mode == 'chip')
       run: |
         git config --local user.email "action@github.com"
         git config --local user.name "GitHub Action"
