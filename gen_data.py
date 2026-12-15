@@ -111,7 +111,7 @@ def update_ex_rights(codes, start, end):
 
 
 def write_manifest(codes, ex_rights):
-    """輸出前端股票清單 data/stocks.json：TARGET_STOCKS 是唯一的股票來源。"""
+    """輸出前端股票清單 data/stocks.json：WATCHLIST_GROUPS 是唯一的股票來源。"""
     stocks = []
     for code in codes:
         payload = load_payload(code, "1d")
@@ -124,8 +124,11 @@ def write_manifest(codes, ex_rights):
                 item["close"] = close[-1]
                 item["change_pct"] = round((close[-1] / (close[-2] * factor) - 1) * 100, 2)
             stocks.append(item)
+    # 分組只留有資料的股票；空的組照樣保留，網頁才看得到
+    has_data = {s["code"] for s in stocks}
+    groups = [{"name": g["name"], "codes": [c for c in g["codes"] if c in has_data]} for g in WATCHLIST_GROUPS]
     with open("data/stocks.json", "w", encoding="utf-8") as f:
-        json.dump(stocks, f, ensure_ascii=False)
+        json.dump({"groups": groups, "stocks": stocks}, f, ensure_ascii=False)
 
 
 def build_chart_payload(code, contract, df, timeframe):

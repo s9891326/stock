@@ -2,7 +2,10 @@
 
 // 股票清單由 data/stocks.json 載入（唯一來源是 repo 的 watchlist.json）
 // 順序另存陣列：物件的數字鍵（如 "2330"）會被 JS 自動按數字排序
-let STOCK_CODES = [];
+let GROUPS = [];  // 自選股分組 [{name, codes}]
+let currentGroup = 0;
+let STOCK_CODES = [];  // 目前分組的股票：側邊欄、清單、籌碼輪動都用這組
+const GROUP_KEY = 'watchlist_group';
 const STOCK_NAMES = {};
 const STOCK_QUOTES = {};  // 最新收盤價與漲跌幅（日K）
 let EX_RIGHTS = {};  // 除權息事件 {代號: [[除權息日, 還原係數], ...]}，供「還原」使用
@@ -13,7 +16,8 @@ const GITHUB_REPO = 's9891326/stock';
 const WATCHLIST_API = `https://api.github.com/repos/${GITHUB_REPO}/contents/watchlist.json`;
 const TOKEN_KEY = 'gh_token';
 let editing = false;
-let editCodes = [];
+let editGroups = [];
+let editGroup = 0;
 let watchlistSha = '';
 let sortable = null;
 
@@ -106,12 +110,124 @@ function rrgZone(ratio, diff) {
     return 'lag';
 }
 
+// 舊格式（純代號陣列）視為單一組，與 config.py 相同
+function normalizeGroups(raw) {
+    return raw.every((c) => typeof c === 'string') ? [{ name: '自選股', codes: raw }] : raw;
+}
+
+function allCodes() {
+    return GROUPS.flatMap((g) => g.codes);
+}
+
+function selectGroup(index) {
+    currentGroup = index;
+    STOCK_CODES = GROUPS[index].codes;
+    try {
+        localStorage.setItem(GROUP_KEY, GROUPS[index].name);
+    } catch (e) { /* 存不了就只在這次瀏覽有效 */ }
+    buildGroupTabs();
+}
+
+function switchGroup(index) {
+    if (editing) {
+        editGroup = index;
+        buildGroupTabs();
+        buildStockList();
+        return;
+    }
+    if (index === currentGroup) return;
+    selectGroup(index);
+    buildStockList(document.getElementById('stock-search').value);
+    if (currentView === 'list') {
+        listRows = [];
+        loadList();
+    } else if (currentView === 'rrg') {
+        loadRrgData();
+    }
+}
+
+function buildGroupTabs() {
+    const tabsEl = document.getElementById('group-tabs');
+    const groups = editing ? editGroups : GROUPS;
+    const active = editing ? editGroup : currentGroup;
+    tabsEl.hidden = !editing && groups.length < 2;
+    tabsEl.querySelectorAll('.group-tab').forEach((tab) => {
+        const s = Sortable.get(tab);
+        if (s) s.destroy();
+    });
+    tabsEl.innerHTML = '';
+    groups.forEach((g, i) => {
+        const tab = document.createElement('div');
+        tab.className = `group-tab ${i === active ? 'active' : ''}`;
+        tab.textContent = `${g.name} ${g.codes.length}`;
+        tab.addEventListener('click', () => switchGroup(i));
+        if (editing && i !== active) {
+            // 編輯時把股票拖到其他組的分頁上 = 移到該組最後
+            Sortable.create(tab, {
+                group: { name: 'watchlist', pull: false, put: true },
+                onAdd: (evt) => {
+                    const code = evt.item.dataset.code;
+                    evt.item.remove();
+                    editGroups[editGroup].codes = editGroups[editGroup].codes.filter((c) => c !== code);
+                    g.codes.push(code);
+                    setEditStatus(`已把 ${code} 移到「${g.name}」，按「儲存」後生效。`);
+                    setTimeout(() => {  // 不在 Sortable 事件中銷毀它自己
+                        buildGroupTabs();
+                        buildStockList();
+                    });
+                }
+            });
+        }
+        tabsEl.appendChild(tab);
+    });
+}
+
+function addGroup() {
+    const name = (prompt('新群組名稱') || '').trim();
+    if (!name) return;
+    if (editGroups.some((g) => g.name === name)) {
+        setEditStatus(`已有「${name}」群組。`, true);
+        return;
+    }
+    editGroups.push({ name, codes: [] });
+    editGroup = editGroups.length - 1;
+    setEditStatus(`已新增「${name}」，按「儲存」後生效。`);
+    buildGroupTabs();
+    buildStockList();
+}
+
+function renameGroup() {
+    const group = editGroups[editGroup];
+    const name = (prompt('群組名稱', group.name) || '').trim();
+    if (!name || name === group.name) return;
+    if (editGroups.some((g) => g.name === name)) {
+        setEditStatus(`已有「${name}」群組。`, true);
+        return;
+    }
+    group.name = name;
+    buildGroupTabs();
+}
+
+function deleteGroup() {
+    if (editGroups.length < 2) {
+        setEditStatus('至少要保留一個群組。', true);
+        return;
+    }
+    const group = editGroups[editGroup];
+    if (group.codes.length && !confirm(`刪除「${group.name}」群組及其中 ${group.codes.length} 檔股票？`)) return;
+    editGroups.splice(editGroup, 1);
+    editGroup = Math.min(editGroup, editGroups.length - 1);
+    setEditStatus(`已刪除「${group.name}」，按「儲存」後生效。`);
+    buildGroupTabs();
+    buildStockList();
+}
+
 function buildStockList(filterText = '') {
     const listContainer = document.getElementById('stock-list');
     listContainer.innerHTML = '';
     const normalizedFilter = editing ? '' : filterText.toLowerCase().trim();
 
-    (editing ? editCodes : STOCK_CODES).forEach((code) => {
+    (editing ? editGroups[editGroup].codes : STOCK_CODES).forEach((code) => {
         const name = STOCK_NAMES[code] || (editing ? '尚無資料' : '');
         if (normalizedFilter &&
             !code.toLowerCase().includes(normalizedFilter) &&
@@ -139,7 +255,8 @@ function buildStockList(filterText = '') {
                 <button class="stock-remove" type="button" title="移除">✕</button>
             `;
             item.querySelector('.stock-remove').addEventListener('click', () => {
-                editCodes = editCodes.filter((c) => c !== code);
+                editGroups[editGroup].codes = editGroups[editGroup].codes.filter((c) => c !== code);
+                buildGroupTabs();
                 buildStockList();
             });
         } else {
@@ -166,6 +283,7 @@ function setEditing(value) {
     toggle.classList.toggle('primary', value);
     document.getElementById('edit-cancel').hidden = !value;
     sortable.option('disabled', !value);
+    buildGroupTabs();
     buildStockList(value ? '' : document.getElementById('stock-search').value);
 }
 
@@ -187,9 +305,12 @@ async function startEditing() {
         });
         if (!res.ok) throw new Error(`讀取 watchlist.json 失敗 (${res.status})`);
         const data = await res.json();
-        editCodes = JSON.parse(atob(data.content));
+        // 群組名稱是中文，base64 要以 UTF-8 解碼
+        const text = new TextDecoder().decode(Uint8Array.from(atob(data.content), (c) => c.charCodeAt(0)));
+        editGroups = normalizeGroups(JSON.parse(text)).map((g) => ({ name: g.name, codes: [...g.codes] }));
+        editGroup = Math.max(0, editGroups.findIndex((g) => g.name === GROUPS[currentGroup].name));
         watchlistSha = data.sha;
-        setEditStatus('拖拉排序、✕ 移除、輸入代號新增，完成後按「儲存」。');
+        setEditStatus('拖拉排序、拖到其他群組分頁可移組、✕ 移除、輸入代號新增，完成後按「儲存」。');
         setEditing(true);
     } catch (err) {
         setEditStatus(err.message, true);
@@ -199,7 +320,7 @@ async function startEditing() {
 }
 
 async function saveEditing() {
-    if (!editCodes.length) {
+    if (!editGroups.some((g) => g.codes.length)) {
         setEditStatus('清單至少要保留一檔股票。', true);
         return;
     }
@@ -218,7 +339,7 @@ async function saveEditing() {
             headers: githubHeaders(token),
             body: JSON.stringify({
                 message: 'Update watchlist from web',
-                content: btoa(JSON.stringify(editCodes, null, 2) + '\n'),
+                content: btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(editGroups, null, 2) + '\n'))),
                 sha: watchlistSha
             })
         });
@@ -232,10 +353,11 @@ async function saveEditing() {
         if (!res.ok) throw new Error(`儲存失敗 (${res.status})`);
         localStorage.setItem(TOKEN_KEY, token);
 
-        STOCK_CODES = [...editCodes];
+        GROUPS = editGroups;
+        selectGroup(editGroup);
         setEditing(false);
         setEditStatus('已儲存。GitHub Action 更新資料後（約數分鐘）重新整理即可看到新股票資料。');
-        if (!STOCK_CODES.includes(currentStockCode)) switchStock(STOCK_CODES[0]);
+        if (!allCodes().includes(currentStockCode)) switchStock(STOCK_CODES[0] || allCodes()[0]);
     } catch (err) {
         setEditStatus(err.message, true);
     } finally {
@@ -250,13 +372,16 @@ function addEditCode() {
         setEditStatus('代號格式不正確（4–6 碼英數字）。', true);
         return;
     }
-    if (editCodes.includes(code)) {
-        setEditStatus(`${code} 已在清單中。`, true);
+    const owner = editGroups.find((g) => g.codes.includes(code));
+    if (owner) {
+        setEditStatus(`${code} 已在「${owner.name}」中。`, true);
         return;
     }
-    editCodes.push(code);
+    const group = editGroups[editGroup];
+    group.codes.push(code);
     input.value = '';
-    setEditStatus(`已加入 ${code}，按「儲存」後生效。`);
+    setEditStatus(`已加入 ${code} 到「${group.name}」，按「儲存」後生效。`);
+    buildGroupTabs();
     buildStockList();
 }
 
@@ -421,14 +546,21 @@ function loadList() {
     const subtitleEl = document.getElementById('subtitle');
     errorEl.style.display = 'none';
     document.getElementById('title').innerText = '自選股清單';
+    if (!STOCK_CODES.length) {
+        listRows = [];
+        subtitleEl.innerText = '這個群組沒有股票';
+        document.getElementById('list-table').innerHTML = '';
+        return;
+    }
     if (!listRows.length) subtitleEl.innerText = '載入資料中...';
 
-    Promise.all(STOCK_CODES.map((code) =>
+    const codes = STOCK_CODES;
+    Promise.all(codes.map((code) =>
         fetch(getDataUrl(code, '1d'), { cache: 'no-store' })
             .then((r) => (r.ok ? r.json() : null))
             .catch(() => null)
     )).then((files) => {
-        if (currentView !== 'list') return;
+        if (currentView !== 'list' || codes !== STOCK_CODES) return;  // 已切到別的分頁或群組
         listRows = files.filter((d) => d && d.close && d.close.length).map((d) => {
             const q = calcQuoteSummary(d, EX_RIGHTS[d.code] || []);
             // SAR 與訊號依「還原」設定，與日 K 圖上看到的一致
@@ -505,9 +637,15 @@ function loadRrgData() {
 
     errorEl.style.display = 'none';
     titleEl.innerText = `籌碼輪動圖 (RRG) · 近 ${RRG_LOOKBACK} 日`;
+    if (!STOCK_CODES.length) {
+        subtitleEl.innerText = '這個群組沒有股票';
+        if (myChart) myChart.clear();
+        return;
+    }
     subtitleEl.innerText = '載入資料中...';
 
-    Promise.all(STOCK_CODES.map((code) =>
+    const codes = STOCK_CODES;
+    Promise.all(codes.map((code) =>
         fetch(`./data/1d/${code}.json`, { cache: 'no-store' })
             .then((r) => (r.ok ? r.json() : null))
             .then((d) => {
@@ -527,6 +665,7 @@ function loadRrgData() {
             })
             .catch(() => null)
     )).then((rows) => {
+        if (currentView !== 'rrg' || codes !== STOCK_CODES) return;  // 已切到別的分頁或群組
         const points = rows.filter(Boolean);
         if (!points.length) {
             errorEl.innerText = '載入失敗：找不到含大戶金額欄位的資料，請先用新版 gen_data.py 重新產生 data/1d/*.json。';
@@ -850,6 +989,8 @@ window.addEventListener('popstate', (event) => {
     if (!TIMEFRAMES[currentTimeframe]) {
         currentTimeframe = '60m';
     }
+    const owner = GROUPS.findIndex((g) => g.codes.includes(currentStockCode));
+    if (!editing && owner >= 0 && owner !== currentGroup) selectGroup(owner);
     buildStockList(document.getElementById('stock-search').value);
     updateTimeframeButtons();
     if (currentView === 'fundamental') loadFundamental();
@@ -864,9 +1005,12 @@ document.getElementById('stock-search').addEventListener('input', (event) => {
 sortable = Sortable.create(document.getElementById('stock-list'), {
     disabled: true,
     animation: 150,
+    group: { name: 'watchlist', pull: true, put: false },
     onEnd: (evt) => {
-        const [moved] = editCodes.splice(evt.oldIndex, 1);
-        editCodes.splice(evt.newIndex, 0, moved);
+        if (evt.to !== evt.from) return;  // 拖到其他群組分頁，由分頁的 onAdd 處理
+        const codes = editGroups[editGroup].codes;
+        const [moved] = codes.splice(evt.oldIndex, 1);
+        codes.splice(evt.newIndex, 0, moved);
     }
 });
 
@@ -881,6 +1025,9 @@ document.getElementById('edit-cancel').addEventListener('click', () => {
 });
 
 document.getElementById('add-button').addEventListener('click', addEditCode);
+document.getElementById('group-add').addEventListener('click', addGroup);
+document.getElementById('group-rename').addEventListener('click', renameGroup);
+document.getElementById('group-delete').addEventListener('click', deleteGroup);
 document.getElementById('add-code').addEventListener('keydown', (event) => {
     if (event.key === 'Enter') addEditCode();
 });
@@ -1437,7 +1584,15 @@ function rebaseMarketOverlay() {
 function init() {
     const urlParams = new URLSearchParams(window.location.search);
     const urlCode = urlParams.get('code');
-    currentStockCode = STOCK_CODES.includes(urlCode) ? urlCode : STOCK_CODES[0];
+    // 網址指定的股票在別組時切到那組，否則用上次選的組
+    let saved = null;
+    try {
+        saved = localStorage.getItem(GROUP_KEY);
+    } catch (e) { /* 無痕或封鎖儲存時用第一組 */ }
+    const owner = GROUPS.findIndex((g) => g.codes.includes(urlCode));
+    const savedIndex = GROUPS.findIndex((g) => g.name === saved);
+    selectGroup(owner >= 0 ? owner : Math.max(savedIndex, 0));
+    currentStockCode = owner >= 0 ? urlCode : (STOCK_CODES[0] || allCodes()[0]);
     currentTimeframe = urlParams.get('timeframe') || '60m';
     if (!TIMEFRAMES[currentTimeframe]) {
         currentTimeframe = '60m';
@@ -1467,8 +1622,10 @@ fetch('./data/stocks.json', { cache: 'no-store' })
         if (!r.ok) throw new Error('找不到 data/stocks.json，請先執行 gen_data.py。');
         return r.json();
     })
-    .then((stocks) => {
-        STOCK_CODES = stocks.map((s) => s.code);
+    .then((data) => {
+        // 舊版 stocks.json 是純陣列（排程重新產生前），視為單一組
+        const stocks = Array.isArray(data) ? data : data.stocks;
+        GROUPS = Array.isArray(data) ? normalizeGroups(stocks.map((s) => s.code)) : data.groups;
         stocks.forEach((s) => {
             STOCK_NAMES[s.code] = s.name || s.code;
             if (s.close != null) STOCK_QUOTES[s.code] = { close: s.close, change_pct: s.change_pct };

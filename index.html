@@ -235,6 +235,51 @@
             cursor: wait;
         }
 
+        .sidebar.editing .edit-panel + .edit-panel {
+            margin-top: 8px;
+        }
+
+        /* 自選股分組：只有一組且非編輯時隱藏 */
+        .group-tabs {
+            display: flex;
+            gap: 6px;
+            overflow-x: auto;
+            margin-bottom: 12px;
+        }
+
+        .group-tabs[hidden] {
+            display: none;
+        }
+
+        .group-tab {
+            flex-shrink: 0;
+            padding: 5px 10px;
+            border: 1px solid #2d2d3d;
+            border-radius: 6px;
+            background: #1c1c28;
+            color: #a1a1b5;
+            font-size: 12px;
+            font-weight: 600;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+
+        .group-tab.active {
+            background: #3b82f6;
+            border-color: #3b82f6;
+            color: #fff;
+        }
+
+        /* 編輯時股票拖到分頁上：藏起被拖的項目，分頁改成高亮 */
+        .group-tab > .stock-item {
+            display: none;
+        }
+
+        .group-tab:has(> .stock-item) {
+            border-color: #f5a623;
+            color: #fff;
+        }
+
         .edit-status {
             font-size: 12px;
             color: #8a8a9e;
@@ -818,7 +863,13 @@
                     <button id="edit-toggle" class="edit-button" type="button">編輯</button>
                 </div>
             </div>
+            <div id="group-tabs" class="group-tabs" hidden></div>
             <input type="text" id="stock-search" class="search-input" placeholder="搜尋代號或名稱...">
+            <div class="edit-panel">
+                <button id="group-add" class="edit-button" type="button">新增群組</button>
+                <button id="group-rename" class="edit-button" type="button">改名</button>
+                <button id="group-delete" class="edit-button" type="button">刪除群組</button>
+            </div>
             <div class="edit-panel">
                 <input type="text" id="add-code" class="search-input" placeholder="輸入代號新增，如 2454">
                 <button id="add-button" class="edit-button" type="button">新增</button>
