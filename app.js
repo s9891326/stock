@@ -23,11 +23,11 @@ let watchlistSha = '';
 let sortable = null;
 
 const TIMEFRAMES = {
-    '60m': { label: '60分K', badge: '60分', path: '60m' },
-    '1d': { label: '日K', badge: '日K', path: '1d' },
+    '60m': { label: '60分K', path: '60m' },
+    '1d': { label: '日K', path: '1d' },
     // 週 K / 月 K 由日 K 在前端聚合（aggregateBars）
-    '1w': { label: '週K', badge: '週K', path: '1d', group: 'week' },
-    '1mo': { label: '月K', badge: '月K', path: '1d', group: 'month' }
+    '1w': { label: '週K', path: '1d', group: 'week' },
+    '1mo': { label: '月K', path: '1d', group: 'month' }
 };
 
 let currentStockCode = '';
@@ -241,18 +241,19 @@ function buildStockList(filterText = '') {
         item.setAttribute('data-code', code);
         const q = STOCK_QUOTES[code];
         const quote = q ? `
-                <span class="stock-quote ${q.change_pct > 0 ? 'up' : q.change_pct < 0 ? 'down' : ''}">
-                    ${q.close} ${q.change_pct > 0 ? '▲' : q.change_pct < 0 ? '▼' : ''}${Math.abs(q.change_pct).toFixed(2)}%
-                </span>` : '';
+            <div class="stock-quote ${q.change_pct > 0 ? 'up' : q.change_pct < 0 ? 'down' : ''}">
+                <span class="stock-price">${q.close}</span>
+                <span class="stock-change">${q.change_pct > 0 ? '+' : ''}${q.change_pct.toFixed(2)}%</span>
+            </div>` : '';
         const info = `
             <div class="stock-info">
+                <span class="stock-name">${name || code}</span>
                 <span class="stock-code">${code}</span>
-                <span class="stock-name">${name}</span>${quote}
             </div>`;
 
         if (editing) {
             item.innerHTML = `
-                <div class="stock-left"><span class="drag-handle">⋮⋮</span>${info}</div>
+                <div class="stock-left"><span class="drag-handle">⋮⋮</span>${info}</div>${quote}
                 <button class="stock-remove" type="button" title="移除">✕</button>
             `;
             item.querySelector('.stock-remove').addEventListener('click', () => {
@@ -261,9 +262,7 @@ function buildStockList(filterText = '') {
                 buildStockList();
             });
         } else {
-            item.innerHTML = `${info}
-                <span class="stock-badge">${TIMEFRAMES[currentTimeframe].badge}</span>
-            `;
+            item.innerHTML = `${info}${quote}`;
             item.addEventListener('click', () => switchStock(code));
         }
         listContainer.appendChild(item);
@@ -452,9 +451,6 @@ function submitAddCode() {
 function updateTimeframeButtons() {
     document.querySelectorAll('.timeframe-button').forEach((button) => {
         button.classList.toggle('active', button.dataset.timeframe === currentTimeframe);
-    });
-    document.querySelectorAll('.stock-badge').forEach((badge) => {
-        badge.innerText = TIMEFRAMES[currentTimeframe].badge;
     });
 }
 

@@ -7,17 +7,39 @@
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap');
+
+        :root {
+            --bg: #0b0b0f;
+            --surface: #12121a;
+            --card: #171722;
+            --card-hover: #1d1d2b;
+            --raised: #1c1c28;
+            --hover: #252538;
+            --line: #1f1f2e;
+            --line-strong: #2d2d3d;
+            --text-strong: #fff;
+            --text: #e4e4ea;
+            --text-2: #a8a8bc;
+            --muted: #8e8ea4;
+            --faint: #62627a;
+            --accent: #3b82f6;
+            --accent-soft: #60a5fa;
+            --accent-bg: rgba(59, 130, 246, 0.14);
+            --up: #eb4d4b;
+            --down: #2ecc71;
+            --radius: 10px;
+        }
 
         * {
             box-sizing: border-box;
         }
 
         body {
-            font-family: 'Outfit', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft JhengHei", Arial, sans-serif;
+            font-family: 'Outfit', 'Noto Sans TC', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft JhengHei", Arial, sans-serif;
             margin: 0;
-            background-color: #0b0b0f;
-            color: #e1e1e6;
+            background-color: var(--bg);
+            color: var(--text);
             height: 100vh;
             display: flex;
             flex-direction: column;
@@ -33,8 +55,8 @@
 
         .sidebar {
             width: 320px;
-            background-color: #12121a;
-            border-right: 1px solid #1f1f2e;
+            background-color: var(--surface);
+            border-right: 1px solid var(--line);
             display: flex;
             flex-direction: column;
             flex-shrink: 0;
@@ -42,14 +64,14 @@
         }
 
         .sidebar-header {
-            padding: 24px 20px 16px;
-            border-bottom: 1px solid #1f1f2e;
+            padding: 22px 16px 14px;
+            border-bottom: 1px solid var(--line);
         }
 
         .sidebar-title {
             font-size: 16px;
             font-weight: 600;
-            color: #fff;
+            color: var(--text-strong);
             margin: 0 0 16px;
             display: flex;
             align-items: center;
@@ -61,34 +83,35 @@
             display: inline-block;
             width: 4px;
             height: 16px;
-            background: #3b82f6;
+            background: var(--accent);
             border-radius: 2px;
         }
 
         .search-input {
             width: 100%;
             padding: 10px 14px;
-            background: #1c1c28;
-            border: 1px solid #2d2d3d;
-            border-radius: 8px;
-            color: #fff;
+            background: var(--raised);
+            border: 1px solid var(--line-strong);
+            border-radius: var(--radius);
+            color: var(--text-strong);
+            font: inherit;
             font-size: 13px;
             outline: none;
             transition: border-color 0.2s ease, box-shadow 0.2s ease;
         }
 
         .search-input:focus {
-            border-color: #3b82f6;
+            border-color: var(--accent);
             box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
         }
 
         .stock-list {
             flex: 1;
             overflow-y: auto;
-            padding: 12px;
+            padding: 10px 12px 16px;
             display: flex;
             flex-direction: column;
-            gap: 8px;
+            gap: 6px;
         }
 
         .stock-list::-webkit-scrollbar {
@@ -100,85 +123,96 @@
         }
 
         .stock-list::-webkit-scrollbar-thumb {
-            background: #252538;
+            background: var(--hover);
             border-radius: 3px;
         }
 
+        /* 自選股卡片：名稱為主、代號為輔，右側價格與漲跌幅 */
         .stock-item {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            min-height: 64px;
-            padding: 12px 16px;
-            background: #181824;
-            border: 1px solid #1f1f2e;
-            border-radius: 8px;
+            gap: 12px;
+            min-height: 58px;
+            padding: 9px 14px;
+            background: var(--card);
+            border: 1px solid transparent;
+            border-radius: var(--radius);
             cursor: pointer;
-            transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+            transition: background 0.15s ease, border-color 0.15s ease;
             user-select: none;
         }
 
         .stock-item:hover {
-            background: #1e1e2d;
-            border-color: #2d2d3d;
-            transform: translateY(-1px);
+            background: var(--card-hover);
+            border-color: var(--line-strong);
         }
 
         .stock-item.active {
-            background: linear-gradient(135deg, rgba(59, 130, 246, 0.12), rgba(37, 99, 235, 0.04));
-            border-color: #3b82f6;
-            box-shadow: 0 4px 12px rgba(59, 130, 246, 0.08);
+            background: var(--accent-bg);
+            border-color: rgba(59, 130, 246, 0.45);
+            box-shadow: inset 3px 0 0 var(--accent);
         }
 
         .stock-info {
             display: flex;
             flex-direction: column;
-            gap: 4px;
+            gap: 3px;
             min-width: 0;
         }
 
-        .stock-code {
-            font-size: 14px;
-            font-weight: 700;
-            color: #fff;
-        }
-
         .stock-name {
-            font-size: 12px;
-            color: #8a8a9e;
+            font-size: 15px;
+            font-weight: 600;
+            color: var(--text-strong);
+            line-height: 1.3;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
         }
 
+        .stock-code {
+            font-size: 12px;
+            font-weight: 500;
+            color: var(--muted);
+            font-variant-numeric: tabular-nums;
+            letter-spacing: 0.02em;
+        }
+
         .stock-quote {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 4px;
+            flex-shrink: 0;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .stock-price {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--text);
+        }
+
+        .stock-change {
+            min-width: 62px;
+            padding: 2px 6px;
+            border-radius: 5px;
+            text-align: right;
             font-size: 12px;
             font-weight: 600;
-            color: #a1a1b5;
+            color: var(--text-2);
+            background: var(--hover);
         }
 
-        .stock-quote.up {
-            color: #eb4d4b;
+        .stock-quote.up .stock-change {
+            color: #ff7a78;
+            background: rgba(235, 77, 75, 0.16);
         }
 
-        .stock-quote.down {
-            color: #2ecc71;
-        }
-
-        .stock-badge {
-            font-size: 10px;
-            font-weight: 600;
-            min-width: 42px;
-            text-align: center;
-            padding: 3px 6px;
-            border-radius: 4px;
-            background: #252538;
-            color: #a1a1b5;
-        }
-
-        .stock-item.active .stock-badge {
-            background: #3b82f6;
-            color: #fff;
+        .stock-quote.down .stock-change {
+            color: #4fe08a;
+            background: rgba(46, 204, 113, 0.14);
         }
 
         /* 觀測名單編輯模式 */
@@ -212,9 +246,9 @@
         }
 
         .edit-button {
-            border: 1px solid #2d2d3d;
-            background: #1c1c28;
-            color: #a1a1b5;
+            border: 1px solid var(--line-strong);
+            background: var(--raised);
+            color: var(--text-2);
             padding: 5px 12px;
             border-radius: 6px;
             font: inherit;
@@ -225,9 +259,9 @@
         }
 
         .edit-button.primary {
-            background: #3b82f6;
-            border-color: #3b82f6;
-            color: #fff;
+            background: var(--accent);
+            border-color: var(--accent);
+            color: var(--text-strong);
         }
 
         .edit-button:disabled {
@@ -254,10 +288,10 @@
         .group-tab {
             flex-shrink: 0;
             padding: 5px 10px;
-            border: 1px solid #2d2d3d;
+            border: 1px solid var(--line-strong);
             border-radius: 6px;
-            background: #1c1c28;
-            color: #a1a1b5;
+            background: var(--raised);
+            color: var(--text-2);
             font-size: 12px;
             font-weight: 600;
             white-space: nowrap;
@@ -265,9 +299,9 @@
         }
 
         .group-tab.active {
-            background: #3b82f6;
-            border-color: #3b82f6;
-            color: #fff;
+            background: var(--accent);
+            border-color: var(--accent);
+            color: var(--text-strong);
         }
 
         /* 編輯時股票拖到分頁上：藏起被拖的項目，分頁改成高亮 */
@@ -277,7 +311,7 @@
 
         .group-tab:has(> .stock-item) {
             border-color: #f5a623;
-            color: #fff;
+            color: var(--text-strong);
         }
 
         /* 新增股票的代號 / 名稱選單 */
@@ -293,8 +327,8 @@
             left: 0;
             right: 0;
             z-index: 20;
-            background: #1c1c28;
-            border: 1px solid #2d2d3d;
+            background: var(--raised);
+            border: 1px solid var(--line-strong);
             border-radius: 8px;
             padding: 4px;
             box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
@@ -315,12 +349,12 @@
 
         .add-suggest-item:hover,
         .add-suggest-item.active {
-            background: #252538;
+            background: var(--hover);
         }
 
         .edit-status {
             font-size: 12px;
-            color: #8a8a9e;
+            color: var(--muted);
             margin-top: 8px;
         }
 
@@ -336,11 +370,12 @@
             display: flex;
             align-items: center;
             gap: 10px;
+            flex: 1;
             min-width: 0;
         }
 
         .drag-handle {
-            color: #5a5a70;
+            color: var(--faint);
             cursor: grab;
             font-size: 14px;
             letter-spacing: -2px;
@@ -349,7 +384,7 @@
         .stock-remove {
             border: 0;
             background: transparent;
-            color: #8a8a9e;
+            color: var(--muted);
             font-size: 16px;
             padding: 4px 8px;
             cursor: pointer;
@@ -369,7 +404,7 @@
             flex-direction: column;
             height: 100%;
             overflow-y: auto;
-            background-color: #0b0b0f;
+            background-color: var(--bg);
             padding: 24px;
         }
 
@@ -377,10 +412,10 @@
             width: 100%;
             max-width: 1400px;
             margin: 0 auto;
-            background: #12121a;
+            background: var(--surface);
             padding: 24px;
-            border-radius: 8px;
-            border: 1px solid #1f1f2e;
+            border-radius: 14px;
+            border: 1px solid var(--line);
             box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
             display: flex;
             flex-direction: column;
@@ -394,7 +429,7 @@
             align-items: center;
             gap: 16px;
             margin-bottom: 20px;
-            border-bottom: 1px solid #1f1f2e;
+            border-bottom: 1px solid var(--line);
             padding-bottom: 16px;
             flex-shrink: 0;
         }
@@ -407,14 +442,15 @@
         }
 
         h1 {
-            color: #fff;
+            color: var(--text-strong);
             margin: 0;
-            font-size: 22px;
-            font-weight: 600;
+            font-size: 24px;
+            font-weight: 700;
+            letter-spacing: 0.01em;
         }
 
         .subtitle {
-            color: #8a8a9e;
+            color: var(--muted);
             font-size: 13px;
             margin: 0;
         }
@@ -426,7 +462,7 @@
         }
 
         .ext-links a {
-            color: #60a5fa;
+            color: var(--accent-soft);
             text-decoration: none;
         }
 
@@ -445,8 +481,8 @@
         .view-toggle {
             display: inline-flex;
             padding: 3px;
-            background: #1c1c28;
-            border: 1px solid #2d2d3d;
+            background: var(--raised);
+            border: 1px solid var(--line-strong);
             border-radius: 8px;
             gap: 3px;
         }
@@ -459,18 +495,35 @@
             padding: 0 12px;
             border-radius: 6px;
             background: transparent;
-            color: #a1a1b5;
+            color: var(--text-2);
             font: inherit;
             font-size: 12px;
             font-weight: 600;
             cursor: pointer;
         }
 
-        .timeframe-button.active,
-        .view-button.active,
+        .timeframe-button:hover,
+        .view-button:hover,
+        .sub-button:hover {
+            color: var(--text-strong);
+        }
+
+        .view-button.active {
+            color: var(--text-strong);
+            background: var(--accent);
+            box-shadow: 0 2px 8px rgba(59, 130, 246, 0.3);
+        }
+
+        .timeframe-button.active {
+            color: var(--text-strong);
+            background: var(--hover);
+            box-shadow: inset 0 0 0 1px var(--line-strong);
+        }
+
         .sub-button.active {
-            color: #fff;
-            background: #3b82f6;
+            color: #bfdbfe;
+            background: var(--accent-bg);
+            box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.4);
         }
 
         /* 指標列：主圖疊加指標開關 + 副圖切換 */
@@ -483,7 +536,7 @@
             flex-wrap: wrap;
             gap: 6px 28px;
             font-size: 13px;
-            color: #8a8a9e;
+            color: var(--muted);
             font-variant-numeric: tabular-nums;
             flex-shrink: 0;
         }
@@ -494,11 +547,12 @@
 
         .market-bar b {
             margin: 0 8px;
-            color: #e1e1e6;
+            color: var(--text);
             font-weight: 600;
         }
 
         .quote-bar {
+            font-variant-numeric: tabular-nums;
             display: flex;
             flex-wrap: wrap;
             align-items: center;
@@ -538,7 +592,7 @@
         }
 
         .quote-stat span {
-            color: #8a8a9e;
+            color: var(--muted);
         }
 
         .quote-stat b {
@@ -563,7 +617,7 @@
 
         .indicator-label {
             font-size: 12px;
-            color: #8a8a9e;
+            color: var(--muted);
             margin-right: 4px;
         }
 
@@ -573,10 +627,10 @@
             gap: 6px;
             height: 28px;
             padding: 0 10px;
-            border: 1px solid #2d2d3d;
+            border: 1px solid var(--line-strong);
             border-radius: 6px;
             background: transparent;
-            color: #6a6a80;
+            color: var(--faint);
             font: inherit;
             font-size: 12px;
             font-weight: 600;
@@ -593,8 +647,8 @@
         }
 
         .indicator-chip.active {
-            color: #e1e1e6;
-            background: #1c1c28;
+            color: var(--text);
+            background: var(--raised);
         }
 
         .indicator-chip.active::before {
@@ -604,8 +658,8 @@
         .sub-toggle {
             display: inline-flex;
             padding: 3px;
-            background: #1c1c28;
-            border: 1px solid #2d2d3d;
+            background: var(--raised);
+            border: 1px solid var(--line-strong);
             border-radius: 8px;
             gap: 3px;
         }
@@ -616,7 +670,7 @@
             padding: 0 12px;
             border-radius: 6px;
             background: transparent;
-            color: #a1a1b5;
+            color: var(--text-2);
             font: inherit;
             font-size: 12px;
             font-weight: 600;
@@ -691,14 +745,14 @@
             margin: 0 0 8px;
             font-size: 14px;
             font-weight: 600;
-            color: #e1e1e6;
+            color: var(--text);
         }
 
         .backtest-section h2 span {
             margin-left: 8px;
             font-size: 12px;
             font-weight: 400;
-            color: #8a8a9e;
+            color: var(--muted);
         }
 
         .backtest-table-wrap {
@@ -717,14 +771,14 @@
         .backtest-table th,
         .backtest-table td {
             padding: 8px 12px;
-            border-bottom: 1px solid #22222e;
+            border-bottom: 1px solid var(--line);
             text-align: right;
             white-space: nowrap;
         }
 
         .backtest-table th {
             width: 88px;
-            color: #8a8a9e;
+            color: var(--muted);
             font-weight: 500;
         }
 
@@ -744,17 +798,17 @@
         }
 
         .backtest-table td:first-child {
-            color: #e1e1e6;
+            color: var(--text);
             font-weight: 600;
         }
 
         .backtest-table td:nth-child(2) {
-            color: #8a8a9e;
+            color: var(--muted);
             white-space: normal;
         }
 
         .backtest-table tr.baseline td {
-            background: #1c1c28;
+            background: var(--raised);
         }
 
         .backtest-table tr.few td {
@@ -765,7 +819,7 @@
             margin: 0;
             font-size: 12px;
             line-height: 1.6;
-            color: #8a8a9e;
+            color: var(--muted);
         }
 
         /* 清單分頁 */
@@ -801,20 +855,20 @@
         .list-table th,
         .list-table td {
             padding: 8px 12px;
-            border-bottom: 1px solid #22222e;
+            border-bottom: 1px solid var(--line);
             text-align: right;
             white-space: nowrap;
         }
 
         .list-table th {
-            color: #8a8a9e;
+            color: var(--muted);
             font-weight: 500;
             cursor: pointer;
             user-select: none;
         }
 
         .list-table th:hover {
-            color: #e1e1e6;
+            color: var(--text);
         }
 
         .list-table th:first-child,
@@ -824,7 +878,7 @@
 
         .list-table td:first-child span {
             margin-left: 6px;
-            color: #8a8a9e;
+            color: var(--muted);
         }
 
         .list-table tbody tr {
@@ -832,7 +886,7 @@
         }
 
         .list-table tbody tr:hover td {
-            background: #1c1c28;
+            background: var(--raised);
         }
 
         #error-msg {
@@ -863,7 +917,7 @@
                 width: 100%;
                 height: auto;
                 border-right: none;
-                border-bottom: 1px solid #1f1f2e;
+                border-bottom: 1px solid var(--line);
             }
 
             .stock-list {
