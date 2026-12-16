@@ -1,0 +1,62 @@
+name: Deploy Pages
+
+# 只部署網站、不抓資料（不登入 shioaji）：改前端或本機推資料時觸發。
+# 資料排程（update_data.yml）用 GITHUB_TOKEN 推的 commit 不會觸發任何 workflow，不會循環。
+on:
+  push:
+    branches: master
+    paths: [index.html, app.js, indicators.js, manifest.webmanifest, 'icon-*.png', 'data/**', .github/workflows/deploy_pages.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: read
+
+# 與 update_data.yml 同組，兩邊依序執行，不會互相蓋掉部署
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+
+    - name: Restore Live Data
+      # 盤中（today 模式）的資料不 commit，只存在上次部署的網站裡，直接用 repo 的 data 會退回上次收盤。
+      # 上一次成功的資料排程若比 repo 最後一次資料 commit 新，就改用它部署出去的 data
+      # （Pages artifact 只保留 1 天，過期或下載失敗就用 repo 的 data）。
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        read -r run_id run_at <<< "$(gh run list -w update_data.yml -b master -s success -L 1 --json databaseId,updatedAt --jq '.[0] | "\(.databaseId) \(.updatedAt)"')"
+        committed_at=$(gh api "repos/${{ github.repository }}/commits?path=data&per_page=1" --jq '.[0].commit.committer.date')
+        echo "last data run: ${run_id:-none} at ${run_at:-none}; last data commit: $committed_at"
+        if [ -n "$run_id" ] && [[ "$run_at" > "$committed_at" ]] \
+          && gh run download "$run_id" -n github-pages -D prev \
+          && tar -xf prev/artifact.tar -C prev && [ -d prev/data ]; then
+          rm -rf data && mv prev/data data
+          echo "use data deployed by run $run_id"
+        else
+          echo "use repo data"
+        fi
+
+    - name: Build Site
+      run: |
+        mkdir _site
+        cp index.html app.js indicators.js manifest.webmanifest icon-180.png icon-192.png icon-512.png _site/
+        cp -r data _site/data
+
+    - uses: actions/upload-pages-artifact@v3
+      with:
+        path: _site
+
+    - id: deployment
+      uses: actions/deploy-pages@v4

@@ -664,6 +664,11 @@
             opacity: 1;
         }
 
+        /* 畫線模式：蓋過 ECharts 依滑鼠位置設定的游標 */
+        #chart-container.drawing * {
+            cursor: crosshair !important;
+        }
+
         .sub-toggle {
             display: inline-flex;
             padding: 3px;
@@ -1205,10 +1210,10 @@
                         <button class="view-button" type="button" data-view="backtest">回測</button>
                     </div>
                     <div class="timeframe-toggle" aria-label="切換 K 線週期">
-                        <button class="timeframe-button active" type="button" data-timeframe="60m">60分</button>
-                        <button class="timeframe-button" type="button" data-timeframe="1d">日K</button>
-                        <button class="timeframe-button" type="button" data-timeframe="1w">週K</button>
-                        <button class="timeframe-button" type="button" data-timeframe="1mo">月K</button>
+                        <button class="timeframe-button active" type="button" data-timeframe="60m" title="快捷鍵 1（↑↓ 換股）">60分</button>
+                        <button class="timeframe-button" type="button" data-timeframe="1d" title="快捷鍵 2（↑↓ 換股）">日K</button>
+                        <button class="timeframe-button" type="button" data-timeframe="1w" title="快捷鍵 3（↑↓ 換股）">週K</button>
+                        <button class="timeframe-button" type="button" data-timeframe="1mo" title="快捷鍵 4（↑↓ 換股）">月K</button>
                     </div>
                     <div class="status-badge" id="status-badge">
                         <span class="status-dot"></span>
@@ -1242,6 +1247,15 @@
                         <button class="sub-button" type="button" data-sub="insti">法人</button>
                         <button class="sub-button" type="button" data-sub="margin">融資券</button>
                     </div>
+                </div>
+                <div class="indicator-group">
+                    <span class="indicator-label">畫線</span>
+                    <button class="indicator-chip" type="button" data-draw="trend" title="在主圖點兩下畫趨勢線（Esc 取消）">趨勢線</button>
+                    <button class="indicator-chip" type="button" data-draw="hline" title="在主圖點一下畫水平線，各週期都顯示">水平線</button>
+                    <button class="indicator-chip" type="button" data-draw="text" title="在主圖點一下輸入註記文字">文字</button>
+                    <button class="indicator-chip" type="button" id="draw-undo" title="刪除目前週期最後畫的一筆">復原</button>
+                    <button class="indicator-chip" type="button" id="draw-clear" title="清除這檔股票所有週期的畫線">清除</button>
+                    <span class="indicator-label" id="draw-hint"></span>
                 </div>
             </div>
             <div id="chart-container"></div>

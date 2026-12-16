@@ -89,7 +89,7 @@ function setChartPref(key, value) {
 }
 
 function updateIndicatorButtons() {
-    document.querySelectorAll('.indicator-chip').forEach((button) => {
+    document.querySelectorAll('.indicator-chip[data-indicator]').forEach((button) => {
         button.classList.toggle('active', !!chartPrefs[button.dataset.indicator]);
     });
     const full = chartPrefs.subs.length >= MAX_SUBS;
@@ -613,7 +613,13 @@ const LIST_COLUMNS = [
     { key: 'volume', label: '成交量(張)' },
     { key: 'volRatio', label: '量比', title: '今日成交量 ÷ 前 5 日均量（盤中為累計量）' },
     { key: 'diff5', label: '5 日大戶差比', title: '近 5 日（大戶買 − 大戶賣）÷ 主動單成交額，同籌碼輪動' },
+    { key: 'foreign', label: '外資', title: '外資連買 / 連賣天數（盤後籌碼，晚上更新）' },
     { key: 'sar', label: 'SAR' },
+    { key: 'bias20', label: 'MA20 乖離', title: '（收盤 ÷ 20 日均線 − 1），依「還原」設定' },
+    { key: 'pos52', label: '52 週位置', title: '（收盤 − 52 週低）÷（52 週高 − 52 週低），0% 為最低、100% 為最高' },
+    { key: 'pe', label: '本益比' },
+    { key: 'yield', label: '殖利率' },
+    { key: 'revYoy', label: '營收年增', title: '最新一個月的月營收年增率' },
     { key: 'signal', label: '當日訊號' }
 ];
 let listRows = [];
@@ -633,23 +639,38 @@ function loadList() {
     if (!listRows.length) subtitleEl.innerText = '載入資料中...';
 
     const codes = STOCK_CODES;
-    Promise.all(codes.map((code) =>
-        fetch(getDataUrl(code, '1d'), { cache: 'no-store' })
-            .then((r) => (r.ok ? r.json() : null))
-            .catch(() => null)
-    )).then((files) => {
+    const getJson = (url) => fetch(url, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    // 日 K、盤後籌碼、基本面（ETF 沒有）；後兩者還沒有檔案時該欄顯示「-」
+    Promise.all(codes.map((code) => Promise.all([
+        getJson(getDataUrl(code, '1d')),
+        loadChip(code),
+        code.startsWith('00') ? null : getJson(`./data/fundamental/${code}.json`)
+    ]))).then((files) => {
         if (currentView !== 'list' || codes !== STOCK_CODES) return;  // 已切到別的分頁或群組
-        listRows = files.filter((d) => d && d.close && d.close.length).map((d) => {
+        listRows = files.filter(([d]) => d && d.close && d.close.length).map(([d, chip, fund]) => {
             const q = calcQuoteSummary(d, EX_RIGHTS[d.code] || []);
-            // SAR 與訊號依「還原」設定，與日 K 圖上看到的一致
-            const r = calcListRow(chartPrefs.adjusted ? adjustPrices(d, EX_RIGHTS[d.code] || []) : d, BIG_BUY_DIFF_PCT.daily);
+            // SAR、訊號、乖離依「還原」設定，與日 K 圖上看到的一致
+            const src = chartPrefs.adjusted ? adjustPrices(d, EX_RIGHTS[d.code] || []) : d;
+            const r = calcListRow(src, BIG_BUY_DIFF_PCT.daily);
             const tags = [];
             if (r.flip) tags.push(r.flip === 'up' ? 'SAR 翻多' : 'SAR 翻空');
             if (r.bigBuy) tags.push('大戶大買');
+            const ma20 = calcMA(src.close, 20).pop();
+            const last = src.close[src.close.length - 1];
+            const val = calcValuation(chip);
+            const streak = calcForeignStreak(chip);
+            const rev = fund && fund.revenue;
             return {
                 ...r, code: d.code, name: d.name || STOCK_NAMES[d.code] || '', updatedAt: d.updated_at,
                 close: q.close, changePct: q.changePct, sar: r.sarUp == null ? null : r.sarUp ? 1 : 0,
-                signal: tags.join('、') || null
+                signal: tags.join('、') || null,
+                foreign: streak ? streak.dir * streak.days : null,
+                bias20: ma20 ? (last / ma20 - 1) * 100 : null,
+                pos52: q.high52 > q.low52 ? ((q.close - q.low52) / (q.high52 - q.low52)) * 100 : null,
+                pe: val ? val.pe : null,
+                yield: val ? val.yield : null,
+                revYoy: rev && rev.yoy.length ? rev.yoy[rev.yoy.length - 1] : null,
+                revPeriod: rev && rev.period.length ? rev.period[rev.period.length - 1] : null
             };
         });
         if (!listRows.length) {
@@ -702,7 +723,13 @@ function renderList() {
             <td>${r.volume == null ? '-' : r.volume.toLocaleString()}</td>
             <td>${r.volRatio == null ? '-' : r.volRatio.toFixed(2)}</td>
             <td>${signed(r.diff5, 1)}</td>
+            <td>${r.foreign ? `<span style="color:${color(r.foreign)}">${r.foreign > 0 ? '連買' : '連賣'} ${Math.abs(r.foreign)}</span>` : '-'}</td>
             <td>${r.sar == null ? '-' : `<span style="color:${r.sar ? UP_COLOR : DOWN_COLOR}">${r.sar ? '多' : '空'}</span>`}</td>
+            <td>${signed(r.bias20, 2)}</td>
+            <td>${r.pos52 == null ? '-' : `${r.pos52.toFixed(0)}%`}</td>
+            <td>${r.pe == null ? '-' : r.pe.toFixed(2)}</td>
+            <td>${r.yield == null ? '-' : `${r.yield.toFixed(2)}%`}</td>
+            <td${r.revPeriod ? ` title="${r.revPeriod}"` : ''}>${signed(r.revYoy, 1)}</td>
             <td style="color:${SIGNAL_COLOR}">${r.signal || ''}</td>
         </tr>`).join('');
     const table = document.getElementById('list-table');
@@ -1217,6 +1244,11 @@ function loadStockData(silent = false) {
         renderExtLinks(currentStockCode);
     }
 
+    // 快速換股（如按住 ↓）時，較晚回來的舊請求不畫
+    const code = currentStockCode;
+    const timeframe = currentTimeframe;
+    const stale = () => code !== currentStockCode || timeframe !== currentTimeframe || currentView !== 'kline';
+
     Promise.all([
         fetch(getDataUrl(currentStockCode, currentTimeframe), { cache: 'no-store' }).then((response) => {
             if (!response.ok) {
@@ -1228,6 +1260,7 @@ function loadStockData(silent = false) {
         marketReady
     ])
         .then(([raw, chip]) => {
+            if (stale()) return;
             // 籌碼是日資料，只對到日 K（週 / 月 K 由日 K 聚合）
             const data = TIMEFRAMES[currentTimeframe].path === '1d' ? attachChip(raw, chip) : raw;
             const group = TIMEFRAMES[currentTimeframe].group;
@@ -1254,7 +1287,7 @@ function loadStockData(silent = false) {
             }
         })
         .catch((err) => {
-            if (silent) return; // 自動刷新失敗時保留現有圖表
+            if (silent || stale()) return; // 自動刷新失敗時保留現有圖表
             errorEl.innerText = `載入失敗：${err.message}`;
             errorEl.style.display = 'block';
             subtitleEl.innerText = '資料載入失敗';
@@ -1370,7 +1403,7 @@ document.querySelectorAll('.view-button').forEach((button) => {
     button.addEventListener('click', () => switchView(button.dataset.view));
 });
 
-document.querySelectorAll('.indicator-chip').forEach((button) => {
+document.querySelectorAll('.indicator-chip[data-indicator]').forEach((button) => {
     const key = button.dataset.indicator;
     const ma = MA_LINES.find((m) => m.key === key);
     const chipColors = { boll: BOLL_COLOR, log: '#94a3b8', sar: SAR_COLOR, signals: SIGNAL_COLOR, adjusted: '#94a3b8', market: MARKET_COLOR };
@@ -1750,6 +1783,9 @@ function renderProfessionalChart(data, timeframeLabel) {
     myChart.resize();
     const xIndexes = panes.map((_, k) => k + 1).concat(0);
 
+    // 畫線以 K 棒的日期 + 時間標籤定位，資料更新、K 棒位置移動後仍對得到
+    drawKeys = data.timeline.map((t, i) => `${data.date ? data.date[i] : ''} ${t}`);
+
     const isDaily = data.timeframe === '1d' || currentTimeframe === '1d';
     const signals = findSignals(data, sar, isDaily ? BIG_BUY_DIFF_PCT.daily : BIG_BUY_DIFF_PCT.hourly);
 
@@ -1968,6 +2004,7 @@ function renderProfessionalChart(data, timeframeLabel) {
                 itemStyle: { color: COST_LINE_COLOR },
                 endLabel: { show: true, align: 'right', offset: [0, -8], color: COST_LINE_COLOR, formatter: `成本 ${holdings[data.code].cost}` }
             }] : []),
+            ...buildDrawingSeries(data.code, data.timeline.length),
             ...(chartPrefs.sar ? [{
                 name: 'SAR',
                 type: 'scatter',
@@ -1991,7 +2028,160 @@ function renderProfessionalChart(data, timeframeLabel) {
     myChart.setOption(option, true);
     myChart.off('datazoom', rebaseMarketOverlay);
     myChart.on('datazoom', rebaseMarketOverlay);
+    myChart.getZr().off('click', onDrawClick);
+    myChart.getZr().on('click', onDrawClick);
 }
+
+// 畫線工具：趨勢線（點兩下）、水平線、文字註記，只存在瀏覽器 localStorage（drawings），不寫進 repo
+// 水平線只看價格，各週期都顯示；趨勢線與文字以 K 棒定位，只在畫的那個週期顯示，K 棒超出資料範圍時不畫
+const DRAWINGS_KEY = 'drawings';
+const DRAW_COLOR = '#f472b6';
+const DRAW_HINTS = { trend: '點第一點', hline: '點一下放水平線', text: '點一下放文字' };
+let drawings = loadDrawings();  // {代號: [{type, tf, points: [[K 棒 key, 價格], ...], text}]}
+let drawTool = null;  // 'trend' | 'hline' | 'text'
+let drawPending = null;  // 趨勢線已點的第一點 {code, tf, point}
+let drawKeys = [];  // 目前 K 線圖每根 K 棒的 key
+
+function loadDrawings() {
+    try {
+        const data = JSON.parse(localStorage.getItem(DRAWINGS_KEY));
+        return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+    } catch (e) {
+        return {};
+    }
+}
+
+function saveDrawings() {
+    try {
+        localStorage.setItem(DRAWINGS_KEY, JSON.stringify(drawings));
+    } catch (e) { /* 無痕或封鎖儲存時只在這次瀏覽有效 */ }
+}
+
+function visibleDrawings(code) {
+    return (drawings[code] || []).filter((d) => d.type === 'hline' || d.tf === currentTimeframe);
+}
+
+function buildDrawingSeries(code, n) {
+    const at = new Map(drawKeys.map((k, i) => [k, i]));
+    const base = {
+        name: '畫線', type: 'line', xAxisIndex: 0, yAxisIndex: 0, silent: true, symbol: 'none',
+        lineStyle: { width: 1.5, color: DRAW_COLOR }, itemStyle: { color: DRAW_COLOR }
+    };
+    const marker = (i, price, text) => ({
+        ...base, type: 'scatter', symbol: 'circle', symbolSize: 6, data: [[i, price]],
+        label: { show: !!text, formatter: () => text, position: 'top', color: DRAW_COLOR, fontSize: 12 }  // 用函式，文字裡的 {a} 等不會被當成樣板
+    });
+    const items = visibleDrawings(code);
+    if (drawPending && drawPending.code === code && drawPending.tf === currentTimeframe) {
+        items.push({ type: 'pending', points: [drawPending.point] });
+    }
+    return items.flatMap((d) => {
+        if (d.type === 'hline') {
+            const price = d.points[0][1];
+            return [{ ...base, data: Array(n).fill(price), endLabel: { show: true, align: 'right', offset: [0, -8], color: DRAW_COLOR, formatter: String(price) } }];
+        }
+        const pts = d.points.map(([key, price]) => [at.get(key), price]);
+        if (pts.some(([i]) => i == null)) return [];
+        if (d.type === 'trend') {
+            const line = Array(n).fill(null);
+            pts.forEach(([i, price]) => { line[i] = price; });
+            return [{ ...base, symbol: 'circle', symbolSize: 5, connectNulls: true, data: line }];
+        }
+        return [marker(pts[0][0], pts[0][1], d.type === 'text' ? d.text : '')];
+    });
+}
+
+function redrawKline() {
+    if (currentView !== 'kline' || !lastChart) return;
+    const zoom = (myChart.getOption().dataZoom || [])[0];
+    renderProfessionalChart(lastChart.data, lastChart.label);
+    if (zoom) myChart.dispatchAction({ type: 'dataZoom', start: zoom.start, end: zoom.end });
+}
+
+function setDrawTool(tool) {
+    drawTool = tool;
+    const hadPending = !!drawPending;
+    drawPending = null;
+    document.querySelectorAll('.indicator-chip[data-draw]').forEach((b) => b.classList.toggle('active', b.dataset.draw === tool));
+    document.getElementById('draw-hint').textContent = tool ? `${DRAW_HINTS[tool]}（Esc 取消）` : '';
+    document.getElementById('chart-container').classList.toggle('drawing', !!tool);
+    if (hadPending) redrawKline();
+}
+
+function onDrawClick(event) {
+    if (!drawTool || currentView !== 'kline' || !lastChart) return;
+    const pos = [event.offsetX, event.offsetY];
+    if (!myChart.containPixel({ gridIndex: 0 }, pos)) return;
+    const [x, y] = myChart.convertFromPixel({ gridIndex: 0 }, pos);
+    const key = drawKeys[Math.min(Math.max(Math.round(x), 0), drawKeys.length - 1)];
+    const point = [key, Number(y.toFixed(2))];
+    const code = lastChart.data.code;
+    const tf = currentTimeframe;
+    let item;
+    if (drawTool === 'hline') {
+        item = { type: 'hline', points: [[null, point[1]]] };
+    } else if (drawTool === 'text') {
+        const text = (prompt('註記文字') || '').trim();
+        if (!text) return;
+        item = { type: 'text', tf, points: [point], text };
+    } else if (drawPending && drawPending.code === code && drawPending.tf === tf) {
+        item = { type: 'trend', tf, points: [drawPending.point, point] };
+    } else {
+        drawPending = { code, tf, point };
+        document.getElementById('draw-hint').textContent = '點第二點（Esc 取消）';
+        redrawKline();
+        return;
+    }
+    (drawings[code] = drawings[code] || []).push(item);
+    saveDrawings();
+    setDrawTool(null);
+    redrawKline();
+}
+
+document.querySelectorAll('.indicator-chip[data-draw]').forEach((button) => {
+    button.style.setProperty('--dot', DRAW_COLOR);
+    button.addEventListener('click', () => setDrawTool(drawTool === button.dataset.draw ? null : button.dataset.draw));
+});
+
+document.getElementById('draw-undo').style.setProperty('--dot', '#94a3b8');
+document.getElementById('draw-undo').addEventListener('click', () => {
+    const list = drawings[currentStockCode] || [];
+    const last = visibleDrawings(currentStockCode).pop();
+    if (!last) return;
+    list.splice(list.lastIndexOf(last), 1);
+    saveDrawings();
+    redrawKline();
+});
+
+document.getElementById('draw-clear').style.setProperty('--dot', '#94a3b8');
+document.getElementById('draw-clear').addEventListener('click', () => {
+    if (!(drawings[currentStockCode] || []).length) return;
+    if (!confirm(`清除 ${currentStockCode} 在所有週期的畫線？`)) return;
+    delete drawings[currentStockCode];
+    saveDrawings();
+    redrawKline();
+});
+
+// 鍵盤快捷鍵：↑↓ 依側邊欄順序換股（K 線、基本面分頁）、1～4 切換週期（K 線分頁）、Esc 取消畫線
+const TIMEFRAME_KEYS = Object.keys(TIMEFRAMES);  // 60m / 1d / 1w / 1mo，與週期按鈕順序相同
+document.addEventListener('keydown', (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || editing) return;
+    if (event.target.closest && event.target.closest('input, textarea, select, [contenteditable]')) return;
+    if (event.key === 'Escape' && drawTool) {
+        setDrawTool(null);
+    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && ['kline', 'fundamental'].includes(currentView)) {
+        const items = [...document.querySelectorAll('#stock-list .stock-item')];
+        if (!items.length) return;
+        event.preventDefault();
+        const i = items.findIndex((el) => el.dataset.code === currentStockCode);
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        const next = items[i < 0 ? 0 : (i + step + items.length) % items.length];
+        switchStock(next.dataset.code);
+        next.scrollIntoView({ block: 'nearest' });
+    } else if (currentView === 'kline' && TIMEFRAME_KEYS[Number(event.key) - 1]) {
+        switchTimeframe(TIMEFRAME_KEYS[Number(event.key) - 1]);
+    }
+});
 
 // 縮放後以畫面最左一根為基準重算大盤疊圖，比較的是畫面區間內的相對強弱
 function rebaseMarketOverlay() {
