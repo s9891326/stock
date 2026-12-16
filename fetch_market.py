@@ -17,14 +17,20 @@ from config import TARGET_STOCKS
 
 MAX_DATES = 60
 REQUEST_INTERVAL = 3  # 秒
+RETRIES = 3
 CHIP_DIR = "data/chip"
 
 
 def get_json(url, params):
-    time.sleep(REQUEST_INTERVAL)
-    r = requests.get(url, params=params, timeout=30)
-    r.raise_for_status()
-    return r.json()
+    for attempt in range(RETRIES):
+        time.sleep(REQUEST_INTERVAL * (attempt + 1))
+        try:
+            r = requests.get(url, params=params, timeout=30)
+            r.raise_for_status()
+            return r.json()
+        except requests.RequestException:  # Actions 上櫃買常逾時、證交所偶爾 DNS 失敗，重試後仍失敗才往上拋
+            if attempt == RETRIES - 1:
+                raise
 
 
 def num(text):

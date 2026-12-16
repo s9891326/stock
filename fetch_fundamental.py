@@ -30,6 +30,7 @@ QUARTERS = 9  # 前端顯示近 8 季單季值，多一季供最舊一季相減
 DIVIDEND_YEARS = 10
 DIVIDEND_REFRESH_DAYS = 7
 REQUEST_INTERVAL = 5  # 秒，觀測站查詢太頻繁會暫時擋下
+RETRIES = 3
 OUT_DIR = "data/fundamental"
 MOPS = "https://mopsov.twse.com.tw"
 HEADERS = {"User-Agent": "Mozilla/5.0"}
@@ -43,11 +44,17 @@ DIV_STOCK = ["盈餘轉增資配股(元/股)", "法定盈餘公積轉增資配�
 
 def request(method, url, **kwargs):
     """回傳 HTML；404（該期尚未產生）回傳 None。"""
-    time.sleep(REQUEST_INTERVAL)
-    r = requests.request(method, url, headers=HEADERS, timeout=60, **kwargs)
-    if r.status_code == 404:
-        return None
-    r.raise_for_status()
+    for attempt in range(RETRIES):
+        time.sleep(REQUEST_INTERVAL * (attempt + 1))
+        try:
+            r = requests.request(method, url, headers=HEADERS, timeout=60, **kwargs)
+            if r.status_code == 404:
+                return None
+            r.raise_for_status()
+            break
+        except requests.RequestException:  # 公開資訊觀測站偶爾 502 / 連線失敗，重試後仍失敗才往上拋
+            if attempt == RETRIES - 1:
+                raise
     return r.content.decode("cp950", errors="replace") if "/nas/" in url else r.text
 
 
