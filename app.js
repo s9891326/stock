@@ -45,6 +45,7 @@ const MA_LINES = [
     { key: 'ma60', name: 'MA60', period: 60, color: '#38bdf8' }
 ];
 const SAR_COLOR = '#f5a623';
+const BOLL_COLOR = '#2dd4bf';
 // 圖上訊號：SAR 翻轉點、大戶大買點（大戶差比 =（大戶買 − 大戶賣）÷ 主動單成交額）
 // 門檻約取各週期前 5～10% 的 K 棒；60 分 K 單根成交額小、波動大，門檻較高
 const BIG_BUY_DIFF_PCT = { daily: 20, hourly: 40 };
@@ -64,7 +65,7 @@ let marketOverlay = null;  // 目前 K 線圖上的大盤疊圖，縮放時重�
 let chartPrefs = loadPrefs();
 
 function loadPrefs() {
-    const prefs = { ma5: true, ma20: true, ma60: true, sar: true, signals: true, adjusted: false, market: false, subs: ['volume'], listMode: 'table' };
+    const prefs = { ma5: true, ma20: true, ma60: true, boll: false, sar: true, signals: true, adjusted: false, market: false, log: false, subs: ['volume'], listMode: 'table' };
     try {
         Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY)) || {});
     } catch (e) { /* 無痕或封鎖儲存時用預設值 */ }
@@ -1369,9 +1370,19 @@ document.querySelectorAll('.view-button').forEach((button) => {
 document.querySelectorAll('.indicator-chip').forEach((button) => {
     const key = button.dataset.indicator;
     const ma = MA_LINES.find((m) => m.key === key);
-    const chipColors = { sar: SAR_COLOR, signals: SIGNAL_COLOR, adjusted: '#94a3b8', market: MARKET_COLOR };
+    const chipColors = { boll: BOLL_COLOR, log: '#94a3b8', sar: SAR_COLOR, signals: SIGNAL_COLOR, adjusted: '#94a3b8', market: MARKET_COLOR };
     button.style.setProperty('--dot', ma ? ma.color : chipColors[key]);
     button.addEventListener('click', () => setChartPref(key, !chartPrefs[key]));
+});
+
+document.getElementById('fullscreen-button').style.setProperty('--dot', '#94a3b8');
+document.getElementById('fullscreen-button').addEventListener('click', () => {
+    const el = document.getElementById('chart-container');
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (currentView === 'kline' && el.requestFullscreen) el.requestFullscreen().catch(() => {});  // 瀏覽器不允許時維持原樣
+});
+document.addEventListener('fullscreenchange', () => {
+    if (myChart) myChart.resize();
 });
 
 document.querySelectorAll('.sub-button[data-sub]').forEach((button) => {
@@ -1639,6 +1650,11 @@ function buildSubChart(type, data, xi, yi) {
     // 成交量：舊格式資料檔沒有 volume，等完整重建補齊
     const volume = Array.isArray(data.volume) ? data.volume : [];
     const hasVolume = volume.some((v) => v != null);
+    // 均量線（沿用 MA5 / MA20 的顏色）：窗內有缺值就不畫
+    const volumeMA = hasVolume ? MA_LINES.filter((m) => m.period <= 20).map((m) => ({
+        name: `均量${m.period}`, color: m.color,
+        values: calcMA(volume.map((v) => v ?? NaN), m.period).map((v) => (Number.isNaN(v) ? null : v))
+    })) : [];
     return {
         name: hasVolume ? '成交量(張)' : '成交量(尚無資料)',
         series: [{
@@ -1646,8 +1662,9 @@ function buildSubChart(type, data, xi, yi) {
             data: volume.map((v, i) => ({
                 value: v, itemStyle: { color: data.close[i] >= data.open[i] ? UP_COLOR : DOWN_COLOR }
             }))
-        }],
+        }, ...volumeMA.map((m) => line(m.name, m.values, m.color, { lineStyle: { width: 1, color: m.color } }))],
         tooltip: (i) => (volume[i] == null ? '成交量 -' : `成交量 ${volume[i].toLocaleString()} 張`)
+            + volumeMA.map((m) => `　<span style="color:${m.color}">${m.name} ${m.values[i] == null ? '-' : Math.round(m.values[i]).toLocaleString()}</span>`).join('')
     };
 }
 
@@ -1688,6 +1705,8 @@ function renderProfessionalChart(data, timeframeLabel) {
 
     const maLines = MA_LINES.filter((m) => chartPrefs[m.key])
         .map((m) => ({ ...m, values: calcMA(data.close, m.period) }));
+    const boll = chartPrefs.boll ? calcBollinger(data.close) : null;
+    const bollLines = boll ? [['上軌', boll.upper], ['中軌', boll.mid], ['下軌', boll.lower]] : [];
     // 副圖依序放在第 3 格之後；有右軸（融資券的券資比）的多佔一個 y 軸
     let nextY = 2;
     const subs = chartPrefs.subs.map((type, k) => {
@@ -1774,6 +1793,9 @@ function renderProfessionalChart(data, timeframeLabel) {
         if (maLines.length) {
             rows.push(maLines.map((m) => `<span style="color:${m.color}">${m.name} ${fmt2(m.values[i])}</span>`).join('　'));
         }
+        if (boll && boll.mid[i] != null) {
+            rows.push(`<span style="color:${BOLL_COLOR}">布林 上 ${fmt2(boll.upper[i])}　中 ${fmt2(boll.mid[i])}　下 ${fmt2(boll.lower[i])}</span>`);
+        }
         const mo = marketOverlay;
         if (mo && mo.base != null && mo.index[i] != null) {
             const pct = (v) => `<span style="color:${v > 0 ? UP_COLOR : v < 0 ? DOWN_COLOR : '#ccc'}">${v > 0 ? '+' : ''}${v.toFixed(2)}%</span>`;
@@ -1814,10 +1836,13 @@ function renderProfessionalChart(data, timeframeLabel) {
         xAxis: [categoryAxis(0, false), ...panes.map((_, k) => categoryAxis(k + 1, k === panes.length - 1))],
         yAxis: [
             {
-                type: 'value',
+                type: chartPrefs.log ? 'log' : 'value',
                 scale: true,
+                // 對數軸預設取到 10 的次方，K 線會縮成一小條，改成貼著資料範圍
+                ...(chartPrefs.log ? { min: (v) => v.min * 0.97, max: (v) => v.max * 1.03 } : {}),
                 gridIndex: 0,
-                axisLabel: { color: '#aaa' },
+                axisPointer: { label: { precision: 2 } },
+                axisLabel: { color: '#aaa', ...(chartPrefs.log ? { formatter: (v) => Math.round(v) } : {}) },
                 splitLine: { lineStyle: { color: '#222' } },
                 splitArea: { show: true, areaStyle: { color: ['#14141e', '#12121a'] } }
             },
@@ -1884,6 +1909,16 @@ function renderProfessionalChart(data, timeframeLabel) {
                 data: m.values.map(round2),
                 lineStyle: { width: 1, color: m.color },
                 itemStyle: { color: m.color }
+            })),
+            ...bollLines.map(([name, values]) => ({
+                name: `布林${name}`,
+                type: 'line',
+                xAxisIndex: 0,
+                yAxisIndex: 0,
+                symbol: 'none',
+                data: values.map(round2),
+                lineStyle: { width: 1, color: BOLL_COLOR, type: name === '中軌' ? 'dashed' : 'solid' },
+                itemStyle: { color: BOLL_COLOR }
             })),
             ...(marketOverlay ? [{
                 id: 'market',

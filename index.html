@@ -728,6 +728,11 @@
             min-height: 640px;
         }
 
+        #chart-container:fullscreen {
+            overflow: auto;
+            background: #12121a;
+        }
+
         /* 回測分頁 */
         .backtest-view {
             display: flex;
@@ -1095,10 +1100,13 @@
                     <button class="indicator-chip" type="button" data-indicator="ma5">MA5</button>
                     <button class="indicator-chip" type="button" data-indicator="ma20">MA20</button>
                     <button class="indicator-chip" type="button" data-indicator="ma60">MA60</button>
+                    <button class="indicator-chip" type="button" data-indicator="boll" title="布林通道 (20, 2)：20 日均線 ± 2 倍標準差">布林</button>
                     <button class="indicator-chip" type="button" data-indicator="sar">SAR</button>
                     <button class="indicator-chip" type="button" data-indicator="signals">訊號</button>
                     <button class="indicator-chip" type="button" data-indicator="adjusted" title="除權息前的價格依參考價比例調整，消除配息造成的跳空">還原</button>
                     <button class="indicator-chip" type="button" data-indicator="market" title="疊加上市（加權）或上櫃（櫃買）指數，以畫面最左一根為基準換算成股價，比較相對強弱">大盤</button>
+                    <button class="indicator-chip" type="button" data-indicator="log" title="價格軸改為對數刻度，相同漲跌幅在圖上等高">對數</button>
+                    <button class="indicator-chip" type="button" id="fullscreen-button" title="圖表全螢幕（Esc 離開）">全螢幕</button>
                 </div>
                 <div class="indicator-group">
                     <span class="indicator-label">副圖</span>

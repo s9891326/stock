@@ -57,6 +57,22 @@ function calcMA(values, period) {
     });
 }
 
+// 布林通道：中軌 = MA(period)，上下軌 = 中軌 ± mult × 母體標準差
+function calcBollinger(values, period = 20, mult = 2) {
+    const mid = calcMA(values, period);
+    const std = mid.map((m, i) => {
+        if (m === null) return null;
+        let sq = 0;
+        for (let j = i - period + 1; j <= i; j++) sq += (values[j] - m) ** 2;
+        return Math.sqrt(sq / period);
+    });
+    return {
+        mid,
+        upper: mid.map((m, i) => (m === null ? null : m + mult * std[i])),
+        lower: mid.map((m, i) => (m === null ? null : m - mult * std[i]))
+    };
+}
+
 function calcEMA(values, period) {
     const k = 2 / (period + 1);
     let ema = null;
