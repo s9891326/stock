@@ -10,6 +10,7 @@ const STOCK_NAMES = {};
 const STOCK_QUOTES = {};  // 最新收盤價與漲跌幅（日K）
 let EX_RIGHTS = {};  // 除權息事件 {代號: [[除權息日, 還原係數], ...]}，供「還原」使用
 let MARKET = {};  // 大盤指數 {TSE: 加權, OTC: 櫃買}，data/index 由 gen_data.py 產生
+let HOLIDAYS = new Set();  // 證交所休市日（不含週末），狀態燈號判斷應更新的排程用
 let ALL_STOCKS = null;  // 全市場代號名稱 {代號: 名稱}，編輯模式新增股票的自動完成與代號檢查
 
 // 編輯模式：透過 GitHub API 把新清單 commit 回 watchlist.json，觸發 Action 更新資料
@@ -1149,9 +1150,9 @@ const TW_OFFSET_MS = 8 * 3600e3;
 function lastScheduledUpdate(now) {
     const t = now - UPDATE_GRACE_MIN * 60e3;
     const d = new Date(t);
-    for (let back = 0; back < 7; back++) {
+    for (let back = 0; back < 14; back++) {
         const day = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - back));
-        if (day.getUTCDay() === 0 || day.getUTCDay() === 6) continue;
+        if (day.getUTCDay() === 0 || day.getUTCDay() === 6 || HOLIDAYS.has(day.toISOString().slice(0, 10))) continue;
         for (let k = UPDATE_SCHEDULE.length - 1; k >= 0; k--) {
             const [h, m] = UPDATE_SCHEDULE[k].split(':').map(Number);
             const run = day.getTime() + (h * 60 + m) * 60e3;
@@ -1179,7 +1180,7 @@ function updateStatusBadge(updatedAt) {
     document.getElementById('status-badge').classList.toggle('stale', stale);
     document.getElementById('status-text').innerText = stale ? '資料可能過舊' : '資料就緒';
     document.getElementById('status-badge').title = stale
-        ? `最後更新 ${updatedAt || '未知'}，${expected ? fmt(expected) : ''} 的排程應已更新（遇假日盤中可能顯示黃燈）`
+        ? `最後更新 ${updatedAt || '未知'}，${expected ? fmt(expected) : ''} 的排程應已更新`
         : `最後更新 ${updatedAt}`;
 }
 
@@ -1979,6 +1980,12 @@ const exRightsReady = fetch('./data/ex_rights.json', { cache: 'no-store' })
     .then((d) => { if (d) EX_RIGHTS = d.events; })
     .catch(() => {});
 
+// 沒有休市日檔時只跳過週末，不影響其他功能
+const holidaysReady = fetch('./data/holidays.json', { cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => { if (d) HOLIDAYS = new Set(d); })
+    .catch(() => {});
+
 fetch('./data/stocks.json', { cache: 'no-store' })
     .then((r) => {
         if (!r.ok) throw new Error('找不到 data/stocks.json，請先執行 gen_data.py。');
@@ -1993,7 +2000,7 @@ fetch('./data/stocks.json', { cache: 'no-store' })
             if (s.close != null) STOCK_QUOTES[s.code] = { close: s.close, change_pct: s.change_pct };
         });
         if (!stocks.length) throw new Error('股票清單是空的，請在 watchlist.json 加入股票。');
-        return exRightsReady.then(init);
+        return Promise.all([exRightsReady, holidaysReady]).then(init);
     })
     .catch((err) => {
         const errorEl = document.getElementById('error-msg');

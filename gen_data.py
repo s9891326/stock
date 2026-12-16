@@ -8,6 +8,7 @@ import requests
 import shioaji as sj
 
 from config import *
+from market_calendar import is_market_closed, update_holidays
 
 LOOKBACK_DAYS = 60  # 逐筆 tick 期間：大戶力道與 60 分 K
 HISTORY_DAYS = 371  # 日 K 歷史期間（1 分 K 聚合，比 tick 省流量）；52 週 + 1 週緩衝，供 52 週高低
@@ -292,6 +293,11 @@ def quota_exhausted(api):
 
 
 def main():
+    today = datetime.datetime.now(TW_TZ).date()
+    update_holidays(today)
+    if is_market_closed(today) and "--force" not in sys.argv:
+        print(f"[略過] {today} 休市，不登入也不抓資料（--force 可強制執行）。")
+        return
     api = sj.Shioaji()
     api.login(api_key=API_KEY, secret_key=SECRET_KEY)
 
