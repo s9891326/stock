@@ -14,6 +14,7 @@ HISTORY_DAYS = 371  # 日 K 歷史期間（1 分 K 聚合，比 tick 省流量�
 BIG_ORDER_VALUE = 5_000_000  # 單筆主動單(掃單還原後)成交金額 >= 500 萬視為大戶單
 TW_TZ = datetime.timezone(datetime.timedelta(hours=8))  # CI 主機為 UTC，更新時間需轉台灣時間
 EX_RIGHTS_PATH = "data/ex_rights.json"
+ALL_STOCKS_PATH = "data/all_stocks.json"
 # 大盤指數：輸出 data/index/{代號}.json，供頂端大盤漲跌與個股圖疊加比較（個股依 exchange 對應上市 / 上櫃指數）
 INDEXES = {"TSE": ("001", "加權"), "OTC": ("101", "櫃買")}
 
@@ -129,6 +130,21 @@ def write_manifest(codes, ex_rights):
     groups = [{"name": g["name"], "codes": [c for c in g["codes"] if c in has_data]} for g in WATCHLIST_GROUPS]
     with open("data/stocks.json", "w", encoding="utf-8") as f:
         json.dump({"groups": groups, "stocks": stocks}, f, ensure_ascii=False)
+
+
+def write_all_stocks(api):
+    """全市場代號名稱表，供網頁編輯模式新增股票時自動完成：上市櫃股票（含特別股）與 ETF，排除權證、可轉債、ETN、興櫃。"""
+    names = {
+        c.code: c.name
+        for contracts in (api.Contracts.Stocks.TSE, api.Contracts.Stocks.OTC)
+        for c in contracts
+        if re.fullmatch(r"\d{4}[A-Z]?|00\d{3}[A-Z]?", c.code)
+    }
+    if not names:  # 合約沒下載到時保留上次的表
+        print("[提示] 取不到股票合約，全市場代號表保留原檔。")
+        return
+    with open(ALL_STOCKS_PATH, "w", encoding="utf-8") as f:
+        json.dump(dict(sorted(names.items())), f, ensure_ascii=False, separators=(",", ":"))
 
 
 def build_chart_payload(code, contract, df, timeframe):
@@ -287,6 +303,7 @@ def main():
     # --today：已有歷史的股票只重抓今天並合併（盤中排程用）；新股票自動完整回補
     today_only = "--today" in sys.argv
     codes = list(dict.fromkeys(TARGET_STOCKS))  # 去除重複代號並保留順序
+    write_all_stocks(api)
     update_indexes(api, end_date, full_start, today_only)
 
     for code in codes:

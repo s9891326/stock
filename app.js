@@ -10,6 +10,7 @@ const STOCK_NAMES = {};
 const STOCK_QUOTES = {};  // 最新收盤價與漲跌幅（日K）
 let EX_RIGHTS = {};  // 除權息事件 {代號: [[除權息日, 還原係數], ...]}，供「還原」使用
 let MARKET = {};  // 大盤指數 {TSE: 加權, OTC: 櫃買}，data/index 由 gen_data.py 產生
+let ALL_STOCKS = null;  // 全市場代號名稱 {代號: 名稱}，編輯模式新增股票的自動完成與代號檢查
 
 // 編輯模式：透過 GitHub API 把新清單 commit 回 watchlist.json，觸發 Action 更新資料
 const GITHUB_REPO = 's9891326/stock';
@@ -228,7 +229,7 @@ function buildStockList(filterText = '') {
     const normalizedFilter = editing ? '' : filterText.toLowerCase().trim();
 
     (editing ? editGroups[editGroup].codes : STOCK_CODES).forEach((code) => {
-        const name = STOCK_NAMES[code] || (editing ? '尚無資料' : '');
+        const name = STOCK_NAMES[code] || (editing ? ALL_STOCKS?.[code] || '尚無資料' : '');
         if (normalizedFilter &&
             !code.toLowerCase().includes(normalizedFilter) &&
             !name.toLowerCase().includes(normalizedFilter)) {
@@ -293,10 +294,22 @@ function githubHeaders(token) {
     return headers;
 }
 
+// 全市場代號名稱表（gen_data.py 產生）；讀不到時新增股票只檢查代號格式
+async function loadAllStocks() {
+    try {
+        const res = await fetch('data/all_stocks.json');
+        if (!res.ok) return;
+        ALL_STOCKS = await res.json();
+    } catch (err) {
+        console.warn('讀取全市場代號表失敗', err);
+    }
+}
+
 // 以 repo 上的 watchlist.json 為準開始編輯（Pages 重新部署前，stocks.json 可能還是舊清單）
 async function startEditing() {
     const toggle = document.getElementById('edit-toggle');
     toggle.disabled = true;
+    if (!ALL_STOCKS) loadAllStocks();
     setEditStatus('讀取觀測名單中...');
     try {
         const res = await fetch(WATCHLIST_API, {
@@ -372,6 +385,10 @@ function addEditCode() {
         setEditStatus('代號格式不正確（4–6 碼英數字）。', true);
         return;
     }
+    if (ALL_STOCKS && !ALL_STOCKS[code]) {
+        setEditStatus(`查無代號 ${code}（只收上市櫃股票與 ETF）。`, true);
+        return;
+    }
     const owner = editGroups.find((g) => g.codes.includes(code));
     if (owner) {
         setEditStatus(`${code} 已在「${owner.name}」中。`, true);
@@ -380,9 +397,56 @@ function addEditCode() {
     const group = editGroups[editGroup];
     group.codes.push(code);
     input.value = '';
-    setEditStatus(`已加入 ${code} 到「${group.name}」，按「儲存」後生效。`);
+    setEditStatus(`已加入 ${code}${ALL_STOCKS?.[code] ? ' ' + ALL_STOCKS[code] : ''} 到「${group.name}」，按「儲存」後生效。`);
     buildGroupTabs();
     buildStockList();
+}
+
+// 新增股票選單：代號開頭相符在前、名稱包含在後，最多 8 筆，預設選第一筆
+function renderAddSuggest() {
+    const box = document.getElementById('add-suggest');
+    const query = document.getElementById('add-code').value.trim().toUpperCase();
+    const entries = query && ALL_STOCKS ? Object.entries(ALL_STOCKS).sort(([a], [b]) => a.localeCompare(b)) : [];
+    const matches = [
+        ...entries.filter(([code]) => code.startsWith(query)),
+        ...entries.filter(([code, name]) => !code.startsWith(query) && name.toUpperCase().includes(query))
+    ].slice(0, 8);
+    box.replaceChildren(...matches.map(([code, name], i) => {
+        const item = document.createElement('div');
+        item.className = `add-suggest-item${i === 0 ? ' active' : ''}`;
+        item.dataset.code = code;
+        item.innerHTML = '<span class="stock-code"></span><span class="stock-name"></span>';
+        item.firstChild.textContent = code;
+        item.lastChild.textContent = name;
+        // mousedown 先於輸入框 blur，避免選單先被關掉
+        item.addEventListener('mousedown', (event) => {
+            event.preventDefault();
+            box.querySelector('.active').classList.remove('active');
+            item.classList.add('active');
+            submitAddCode();
+        });
+        return item;
+    }));
+    box.hidden = !matches.length;
+}
+
+function moveAddSuggest(step) {
+    const items = [...document.querySelectorAll('#add-suggest .add-suggest-item')];
+    const current = items.findIndex((item) => item.classList.contains('active'));
+    if (current < 0) return;
+    items[current].classList.remove('active');
+    items[(current + step + items.length) % items.length].classList.add('active');
+}
+
+// Enter / 「新增」：有符合的選項就用選中的那筆（輸入名稱也能新增），否則照輸入的代號。
+// 不看選單是否顯示：點「新增」時輸入框已 blur 把選單藏起來
+function submitAddCode() {
+    const input = document.getElementById('add-code');
+    const active = document.querySelector('#add-suggest .add-suggest-item.active');
+    if (active) input.value = active.dataset.code;
+    addEditCode();
+    renderAddSuggest();  // 新增成功後輸入框已清空，選單一併清掉
+    document.getElementById('add-suggest').hidden = true;
 }
 
 function updateTimeframeButtons() {
@@ -1024,12 +1088,21 @@ document.getElementById('edit-cancel').addEventListener('click', () => {
     setEditing(false);
 });
 
-document.getElementById('add-button').addEventListener('click', addEditCode);
+document.getElementById('add-button').addEventListener('click', submitAddCode);
 document.getElementById('group-add').addEventListener('click', addGroup);
 document.getElementById('group-rename').addEventListener('click', renameGroup);
 document.getElementById('group-delete').addEventListener('click', deleteGroup);
-document.getElementById('add-code').addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') addEditCode();
+const addCodeInput = document.getElementById('add-code');
+addCodeInput.addEventListener('input', renderAddSuggest);
+addCodeInput.addEventListener('blur', () => { document.getElementById('add-suggest').hidden = true; });
+addCodeInput.addEventListener('keydown', (event) => {
+    if (event.isComposing) return;  // 注音選字的 Enter 不算送出
+    if (event.key === 'Enter') submitAddCode();
+    else if (event.key === 'Escape') document.getElementById('add-suggest').hidden = true;
+    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        moveAddSuggest(event.key === 'ArrowDown' ? 1 : -1);
+    }
 });
 
 document.querySelectorAll('.timeframe-button').forEach((button) => {

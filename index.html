@@ -280,6 +280,44 @@
             color: #fff;
         }
 
+        /* 新增股票的代號 / 名稱選單 */
+        .add-wrap {
+            position: relative;
+            flex: 1;
+            min-width: 0;
+        }
+
+        .add-suggest {
+            position: absolute;
+            top: calc(100% + 4px);
+            left: 0;
+            right: 0;
+            z-index: 20;
+            background: #1c1c28;
+            border: 1px solid #2d2d3d;
+            border-radius: 8px;
+            padding: 4px;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+        }
+
+        .add-suggest[hidden] {
+            display: none;
+        }
+
+        .add-suggest-item {
+            display: flex;
+            gap: 10px;
+            align-items: baseline;
+            padding: 6px 10px;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+
+        .add-suggest-item:hover,
+        .add-suggest-item.active {
+            background: #252538;
+        }
+
         .edit-status {
             font-size: 12px;
             color: #8a8a9e;
@@ -871,7 +909,10 @@
                 <button id="group-delete" class="edit-button" type="button">刪除群組</button>
             </div>
             <div class="edit-panel">
-                <input type="text" id="add-code" class="search-input" placeholder="輸入代號新增，如 2454">
+                <div class="add-wrap">
+                    <input type="text" id="add-code" class="search-input" autocomplete="off" placeholder="輸入代號或名稱新增，如 2454">
+                    <div id="add-suggest" class="add-suggest" hidden></div>
+                </div>
                 <button id="add-button" class="edit-button" type="button">新增</button>
             </div>
             <div id="edit-status" class="edit-status"></div>
