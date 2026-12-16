@@ -88,7 +88,7 @@ jobs:
     - name: Build Site
       run: |
         mkdir _site
-        cp index.html app.js indicators.js _site/
+        cp index.html app.js indicators.js manifest.webmanifest icon-180.png icon-192.png icon-512.png _site/
         cp -r data _site/data
 
     - uses: actions/upload-pages-artifact@v3

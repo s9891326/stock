@@ -273,7 +273,10 @@ function buildStockList(filterText = '') {
             });
         } else {
             item.innerHTML = `${info}${quote}`;
-            item.addEventListener('click', () => switchStock(code));
+            item.addEventListener('click', () => {
+                switchStock(code);
+                setMobilePane('chart');
+            });
         }
         listContainer.appendChild(item);
     });
@@ -1373,6 +1376,26 @@ document.querySelectorAll('.indicator-chip').forEach((button) => {
     const chipColors = { boll: BOLL_COLOR, log: '#94a3b8', sar: SAR_COLOR, signals: SIGNAL_COLOR, adjusted: '#94a3b8', market: MARKET_COLOR };
     button.style.setProperty('--dot', ma ? ma.color : chipColors[key]);
     button.addEventListener('click', () => setChartPref(key, !chartPrefs[key]));
+});
+
+// 手機版（≤768px）：自選股 / 圖表二選一；指標列預設收合
+function setMobilePane(pane) {
+    document.querySelector('.app-layout').dataset.pane = pane;
+    document.querySelectorAll('.mobile-tab').forEach((button) => {
+        button.classList.toggle('active', button.dataset.pane === pane);
+    });
+    if (pane === 'chart' && myChart) myChart.resize();  // 隱藏期間視窗可能改變大小
+}
+
+document.querySelectorAll('.mobile-tab').forEach((button) => {
+    button.addEventListener('click', () => setMobilePane(button.dataset.pane));
+});
+
+document.getElementById('indicator-collapse').addEventListener('click', (event) => {
+    const collapsed = document.getElementById('indicator-bar').classList.toggle('collapsed');
+    event.currentTarget.setAttribute('aria-expanded', String(!collapsed));
+    event.currentTarget.textContent = collapsed ? '指標設定 ▾' : '指標設定 ▴';
+    if (myChart) myChart.resize();  // 收合改變了圖表上方的高度
 });
 
 document.getElementById('fullscreen-button').style.setProperty('--dot', '#94a3b8');

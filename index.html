@@ -3,6 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0b0b0f">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="K線監控">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="apple-touch-icon" href="icon-180.png">
     <title>持股 K 線與大戶力道監控</title>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
@@ -977,6 +982,11 @@
             display: none;
         }
 
+        .mobile-tabs,
+        .indicator-collapse {
+            display: none;
+        }
+
         @media (max-width: 1024px) {
             body {
                 overflow-y: auto;
@@ -1031,10 +1041,123 @@
                 justify-content: space-between;
             }
         }
+
+        /* 手機版：上方切換「自選股 / 圖表」，一次只顯示一個 */
+        @media (max-width: 768px) {
+            .mobile-tabs {
+                display: flex;
+                position: sticky;
+                top: 0;
+                z-index: 20;
+                gap: 6px;
+                padding: 8px 12px;
+                background: var(--surface);
+                border-bottom: 1px solid var(--line);
+            }
+
+            .mobile-tab {
+                flex: 1;
+                height: 34px;
+                border: 0;
+                border-radius: 8px;
+                background: var(--raised);
+                color: var(--text-2);
+                font: inherit;
+                font-size: 14px;
+                font-weight: 600;
+                cursor: pointer;
+            }
+
+            .mobile-tab.active {
+                background: var(--accent);
+                color: #fff;
+            }
+
+            .app-layout[data-pane="chart"] .sidebar,
+            .app-layout[data-pane="list"] .main-content {
+                display: none;
+            }
+
+            .stock-list {
+                flex-direction: column;
+                overflow: visible;
+                white-space: normal;
+                padding: 10px 12px 16px;
+                gap: 6px;
+            }
+
+            .stock-item {
+                width: auto;
+            }
+
+            .main-content {
+                padding: 10px;
+            }
+
+            .container {
+                padding: 14px;
+                min-height: 0;
+            }
+
+            .toolbar {
+                flex-wrap: wrap;
+            }
+
+            .view-toggle {
+                flex-wrap: wrap;
+            }
+
+            .view-button,
+            .timeframe-button {
+                min-width: 0;
+                padding: 0 8px;
+                white-space: nowrap;
+            }
+
+            .indicator-bar {
+                margin-top: 0;
+            }
+
+            .indicator-collapse {
+                display: inline-flex;
+                align-items: center;
+                height: 28px;
+                padding: 0 12px;
+                border: 1px solid var(--line-strong);
+                border-radius: 6px;
+                background: var(--raised);
+                color: var(--text);
+                font: inherit;
+                font-size: 12px;
+                font-weight: 600;
+                cursor: pointer;
+            }
+
+            .indicator-bar.collapsed .indicator-group {
+                display: none;
+            }
+
+            .indicator-group {
+                flex-wrap: wrap;
+            }
+
+            .indicator-label,
+            .sub-button {
+                white-space: nowrap;
+            }
+
+            .sub-toggle {
+                flex-wrap: wrap;
+            }
+        }
     </style>
 </head>
 <body>
-<div class="app-layout">
+<div class="app-layout" data-pane="chart">
+    <nav class="mobile-tabs" aria-label="手機版切換">
+        <button class="mobile-tab" type="button" data-pane="list">自選股</button>
+        <button class="mobile-tab active" type="button" data-pane="chart">圖表</button>
+    </nav>
     <aside class="sidebar">
         <div class="sidebar-header">
             <div class="sidebar-title-row">
@@ -1094,7 +1217,8 @@
                 </div>
             </div>
             <div class="quote-bar" id="quote-bar"></div>
-            <div class="indicator-bar" id="indicator-bar">
+            <div class="indicator-bar collapsed" id="indicator-bar">
+                <button class="indicator-collapse" id="indicator-collapse" type="button" aria-expanded="false">指標設定 ▾</button>
                 <div class="indicator-group">
                     <span class="indicator-label">主圖</span>
                     <button class="indicator-chip" type="button" data-indicator="ma5">MA5</button>
