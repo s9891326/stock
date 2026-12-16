@@ -777,6 +777,19 @@
             display: none;
         }
 
+        .list-mode-bar {
+            margin-bottom: 12px;
+        }
+
+        #list-heatmap {
+            width: 100%;
+            height: 640px;
+        }
+
+        #list-heatmap[hidden] {
+            display: none;
+        }
+
         .list-table {
             width: 100%;
             min-width: 760px;
@@ -975,7 +988,15 @@
             </div>
             <div id="chart-container"></div>
             <div id="list-view" class="list-view" hidden>
+                <div class="indicator-group list-mode-bar">
+                    <div class="sub-toggle" id="list-mode" aria-label="切換清單檢視">
+                        <button class="sub-button" type="button" data-mode="table">表格</button>
+                        <button class="sub-button" type="button" data-mode="heatmap">熱力圖</button>
+                    </div>
+                    <span class="indicator-label" id="list-heatmap-note">面積：成交額（收盤價 × 成交量估算）｜顏色：漲跌幅，±5% 以上最深</span>
+                </div>
                 <table id="list-table" class="list-table"></table>
+                <div id="list-heatmap" hidden></div>
             </div>
             <div id="backtest-view" class="backtest-view" hidden>
                 <div class="indicator-group">

@@ -62,7 +62,7 @@ let marketOverlay = null;  // 目前 K 線圖上的大盤疊圖，縮放時重�
 let chartPrefs = loadPrefs();
 
 function loadPrefs() {
-    const prefs = { ma5: true, ma20: true, ma60: true, sar: true, signals: true, adjusted: false, market: false, sub: 'volume' };
+    const prefs = { ma5: true, ma20: true, ma60: true, sar: true, signals: true, adjusted: false, market: false, sub: 'volume', listMode: 'table' };
     try {
         Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY)) || {});
     } catch (e) { /* 無痕或封鎖儲存時用預設值 */ }
@@ -86,7 +86,7 @@ function updateIndicatorButtons() {
     document.querySelectorAll('.indicator-chip').forEach((button) => {
         button.classList.toggle('active', !!chartPrefs[button.dataset.indicator]);
     });
-    document.querySelectorAll('.sub-button').forEach((button) => {
+    document.querySelectorAll('.sub-button[data-sub]').forEach((button) => {
         button.classList.toggle('active', button.dataset.sub === chartPrefs.sub);
     });
 }
@@ -613,7 +613,7 @@ function loadList() {
     if (!STOCK_CODES.length) {
         listRows = [];
         subtitleEl.innerText = '這個群組沒有股票';
-        document.getElementById('list-table').innerHTML = '';
+        renderList();
         return;
     }
     if (!listRows.length) subtitleEl.innerText = '載入資料中...';
@@ -640,7 +640,7 @@ function loadList() {
         });
         if (!listRows.length) {
             subtitleEl.innerText = '資料載入失敗';
-            document.getElementById('list-table').innerHTML = '';
+            renderList();
             errorEl.innerText = '載入失敗：找不到 data/1d 的日 K 資料，請先執行 gen_data.py。';
             errorEl.style.display = 'block';
             return;
@@ -653,6 +653,20 @@ function loadList() {
 }
 
 function renderList() {
+    const heatmap = chartPrefs.listMode === 'heatmap';
+    document.querySelectorAll('#list-mode .sub-button').forEach((b) => b.classList.toggle('active', b.dataset.mode === chartPrefs.listMode));
+    document.getElementById('list-table').hidden = heatmap;
+    document.getElementById('list-heatmap').hidden = !heatmap;
+    document.getElementById('list-heatmap-note').style.display = heatmap ? '' : 'none';
+    if (!listRows.length) {
+        document.getElementById('list-table').innerHTML = '';
+        if (heatmapChart) heatmapChart.clear();
+        return;
+    }
+    if (heatmap) {
+        renderHeatmap();
+        return;
+    }
     const order = new Map(STOCK_CODES.map((c, i) => [c, i]));
     const { key, dir } = listSort;
     const rows = [...listRows].sort((a, b) => {
@@ -692,6 +706,63 @@ function renderList() {
             switchStock(tr.dataset.code);
         });
     });
+}
+
+document.querySelectorAll('#list-mode .sub-button').forEach((button) => {
+    button.addEventListener('click', () => {
+        setChartPref('listMode', button.dataset.mode);
+        renderList();
+    });
+});
+
+// 熱力圖：面積為成交額（收盤價 × 成交量估算），顏色為漲跌幅，±5% 以上顏色最深
+const HEATMAP_FULL_PCT = 5;
+let heatmapChart = null;
+
+function heatColor(pct) {
+    const t = Math.min(Math.abs(pct || 0) / HEATMAP_FULL_PCT, 1);
+    const to = pct > 0 ? UP_COLOR : pct < 0 ? DOWN_COLOR : '#2a2a38';
+    const mix = (i) => Math.round(parseInt('2a2a38'.substr(i, 2), 16) * (1 - t) + parseInt(to.substr(i + 1, 2), 16) * t);
+    return `rgb(${mix(0)}, ${mix(2)}, ${mix(4)})`;
+}
+
+function renderHeatmap() {
+    if (!heatmapChart) {
+        heatmapChart = echarts.init(document.getElementById('list-heatmap'));
+        window.addEventListener('resize', () => heatmapChart.resize());
+        heatmapChart.on('click', (p) => {
+            switchView('kline');
+            switchStock(p.data.code);
+        });
+    }
+    heatmapChart.resize();  // 熱力圖隱藏期間視窗可能改變大小
+    const signed = (v) => (v == null ? '-' : `${v > 0 ? '+' : ''}${v.toFixed(2)}%`);
+    heatmapChart.setOption({
+        tooltip: {
+            formatter: (p) => {
+                const d = p.data;
+                return `<b>${d.code} ${d.name}</b><br>價格：${d.close}<br>漲跌幅：${signed(d.changePct)}<br>成交額：約 ${(d.value / 1e8).toFixed(2)} 億`;
+            }
+        },
+        series: [{
+            type: 'treemap',
+            left: 0, right: 0, top: 0, bottom: 0,
+            roam: false,
+            nodeClick: false,
+            breadcrumb: { show: false },
+            itemStyle: { borderColor: '#12121a', borderWidth: 2, gapWidth: 2 },
+            label: {
+                show: true,
+                formatter: (p) => `{name|${p.data.code} ${p.data.name}}\n{pct|${signed(p.data.changePct)}}`,
+                rich: { name: { fontSize: 13, color: '#fff' }, pct: { fontSize: 12, color: '#fff', padding: [4, 0, 0, 0] } }
+            },
+            data: listRows.map((r) => ({
+                code: r.code, name: r.name, close: r.close, changePct: r.changePct,
+                value: r.close && r.volume ? r.close * r.volume * 1000 : 0,
+                itemStyle: { color: heatColor(r.changePct) }
+            }))
+        }]
+    }, true);
 }
 
 function loadRrgData() {
@@ -1121,7 +1192,7 @@ document.querySelectorAll('.indicator-chip').forEach((button) => {
     button.addEventListener('click', () => setChartPref(key, !chartPrefs[key]));
 });
 
-document.querySelectorAll('.sub-button').forEach((button) => {
+document.querySelectorAll('.sub-button[data-sub]').forEach((button) => {
     button.addEventListener('click', () => setChartPref('sub', button.dataset.sub));
 });
 updateIndicatorButtons();
