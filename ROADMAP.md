@@ -198,6 +198,8 @@
   - 資料排程用 `GITHUB_TOKEN` 推的 commit 不會觸發任何 workflow，不會循環。
   - 盤中 `today` 模式的資料不 commit、只存在已部署的網站裡，所以 `deploy_pages.yml` 部署前先用 `gh run download` 取回上一次成功的資料排程所部署的 `data`（比 repo 最後一次資料 commit 新才用；Pages artifact 只保留 1 天，過期就用 repo 的）。兩份 workflow 共用 `concurrency: pages`，依序執行不互蓋。
   - 改 `gen_data.py` 等程式不會立即觸發抓資料，下次排程生效，不額外花 shioaji 流量。
+  - 已驗證（2026-12-16，push `f42db39`）：只觸發 `Deploy Pages`（22 秒成功）、沒有觸發 `Update Stock Data`；線上 `app.js` 已是新版（含畫線）。該次因為最後一次 repo 的 `data/` commit（假日行事曆）比最後一次資料排程新，走「use repo data」分支。
+  - 尚未驗證：push `watchlist.json` 觸發抓資料；「取回上次部署的 data」分支（需要資料排程比 `data/` 最後一次 commit 新時才會走到，下次排程跑完後再改前端檔 push 即可測）。已知限制：比較的是任何 `data/` commit，手動 commit 資料檔也會讓它退回 repo 資料。
 
 ## 暫不做（及原因）
 
