@@ -893,6 +893,73 @@
             background: var(--raised);
         }
 
+        .holdings-bar {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+
+        #holdings-view .backtest-note {
+            margin-top: 12px;
+        }
+
+        .holdings-table tbody tr {
+            cursor: default;
+        }
+
+        .holdings-table td.holding-name {
+            cursor: pointer;
+        }
+
+        .holdings-table td.holding-name:hover b {
+            color: var(--accent-soft);
+        }
+
+        .holding-input,
+        .holdings-table select {
+            width: 96px;
+            padding: 4px 8px;
+            background: var(--raised);
+            border: 1px solid var(--line-strong);
+            border-radius: 6px;
+            color: var(--text-strong);
+            font: inherit;
+            text-align: right;
+            outline: none;
+        }
+
+        .holdings-table select {
+            width: auto;
+            text-align: left;
+        }
+
+        .holding-input:focus,
+        .holdings-table select:focus {
+            border-color: var(--accent);
+        }
+
+        .holding-remove {
+            border: 0;
+            background: transparent;
+            color: var(--muted);
+            font-size: 16px;
+            cursor: pointer;
+        }
+
+        .holding-remove:hover {
+            color: var(--up);
+        }
+
+        .holding-total td {
+            font-weight: 600;
+            border-top: 1px solid var(--line-strong);
+        }
+
+        .holding-add td {
+            border-bottom: 0;
+        }
+
         #error-msg {
             color: #ef4444;
             background: rgba(239, 68, 68, 0.08);
@@ -1004,6 +1071,7 @@
                     <div class="view-toggle" aria-label="切換檢視">
                         <button class="view-button active" type="button" data-view="kline">個股K線</button>
                         <button class="view-button" type="button" data-view="list">清單</button>
+                        <button class="view-button" type="button" data-view="holdings">持股</button>
                         <button class="view-button" type="button" data-view="rrg">籌碼輪動</button>
                         <button class="view-button" type="button" data-view="fundamental">基本面</button>
                         <button class="view-button" type="button" data-view="backtest">回測</button>
@@ -1055,6 +1123,19 @@
                 </div>
                 <table id="list-table" class="list-table"></table>
                 <div id="list-heatmap" hidden></div>
+            </div>
+            <div id="holdings-view" class="list-view" hidden>
+                <div class="holdings-bar">
+                    <button class="edit-button" id="holdings-export" type="button">匯出 JSON</button>
+                    <button class="edit-button" id="holdings-import" type="button">匯入 JSON</button>
+                    <input type="file" id="holdings-file" accept=".json,application/json" hidden>
+                    <span class="indicator-label">持股只存在這個瀏覽器，換裝置請匯出再匯入</span>
+                </div>
+                <table id="holdings-table" class="list-table holdings-table"></table>
+                <p class="backtest-note">
+                    成交均價請填未含手續費的價格。成本含買進手續費；未實現損益以現價（日 K 最後一根）賣出試算，扣手續費與證交稅（股票 0.3%、ETF 0.1%）。
+                    手續費 0.1425% 無折扣、每筆最低 20 元，與券商 App 的差距約為手續費折扣。當日損益 = 股數 × 漲跌（相對昨收或參考價）。
+                </p>
             </div>
             <div id="backtest-view" class="backtest-view" hidden>
                 <div class="indicator-group">

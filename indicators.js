@@ -280,3 +280,20 @@ function calcQuoteSummary(daily, events) {
         fromHigh52Pct: (close / high52 - 1) * 100
     };
 }
+
+// 持股損益：手續費 0.1425%（無折扣，每筆最低 20 元，與回測同費率）、賣出證交稅股票 0.3% / ETF 0.1%
+// 成本含買進手續費；未實現損益以現價賣出、扣手續費與證交稅計算；當日損益 = 股數 × 漲跌（相對昨收或參考價）
+const TRADE_FEE_RATE = 0.001425;
+const MIN_TRADE_FEE = 20;
+function calcHolding(shares, cost, close, change, isEtf) {
+    const floor = (v) => Math.floor(v + 1e-6);  // 避免 200000 × 0.001425 算成 284.999… 被捨去
+    const fee = (amount) => Math.max(MIN_TRADE_FEE, floor(amount * TRADE_FEE_RATE));
+    const costBasis = shares * cost + fee(shares * cost);
+    if (close == null) return { costBasis, value: null, pnl: null, pnlPct: null, dayPnl: null };
+    const value = shares * close;
+    const pnl = value - fee(value) - floor(value * (isEtf ? 0.001 : 0.003)) - costBasis;
+    return {
+        costBasis, value, pnl, pnlPct: (pnl / costBasis) * 100,
+        dayPnl: change == null ? null : shares * change
+    };
+}

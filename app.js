@@ -499,7 +499,7 @@ function switchTimeframe(timeframe) {
 }
 
 function switchView(view) {
-    if (!['kline', 'list', 'rrg', 'backtest', 'fundamental'].includes(view)) return;
+    if (!['kline', 'list', 'holdings', 'rrg', 'backtest', 'fundamental'].includes(view)) return;
     if (currentView === view) return;
     currentView = view;
     document.querySelectorAll('.view-button').forEach((button) => {
@@ -509,9 +509,10 @@ function switchView(view) {
     document.getElementById('indicator-bar').style.display = view === 'kline' ? '' : 'none';
     document.getElementById('quote-bar').style.display = view === 'kline' ? '' : 'none';
     document.getElementById('ext-links').style.display = ['kline', 'fundamental'].includes(view) ? '' : 'none';
-    document.getElementById('chart-container').style.display = ['backtest', 'list'].includes(view) ? 'none' : '';
+    document.getElementById('chart-container').style.display = ['backtest', 'list', 'holdings'].includes(view) ? 'none' : '';
     document.getElementById('backtest-view').hidden = view !== 'backtest';
     document.getElementById('list-view').hidden = view !== 'list';
+    document.getElementById('holdings-view').hidden = view !== 'holdings';
     document.getElementById('error-msg').style.display = 'none';
     if (view === 'backtest') {
         loadBacktest();
@@ -519,6 +520,10 @@ function switchView(view) {
     }
     if (view === 'list') {
         loadList();
+        return;
+    }
+    if (view === 'holdings') {
+        loadHoldingsView();
         return;
     }
     if (myChart) myChart.resize();  // 圖表區隱藏期間視窗可能改變大小
@@ -768,6 +773,177 @@ function renderHeatmap() {
         }]
     }, true);
 }
+
+// 持股分頁：股數與成交均價只存瀏覽器 localStorage（repo 與網站公開，不寫進 watchlist.json），可匯出 / 匯入 JSON 換裝置
+const HOLDINGS_KEY = 'holdings';
+const COST_LINE_COLOR = '#c084fc';
+let holdings = loadHoldings();  // {代號: {shares, cost}}
+let holdingQuotes = {};  // {代號: calcQuoteSummary 結果}，改股數 / 成本時直接重算不重抓
+
+function loadHoldings() {
+    try {
+        return validHoldings(JSON.parse(localStorage.getItem(HOLDINGS_KEY))) || {};
+    } catch (e) {
+        return {};
+    }
+}
+
+// 只接受 {代號: {shares > 0, cost > 0}}，格式不符回傳 null
+function validHoldings(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    const out = {};
+    for (const [code, h] of Object.entries(data)) {
+        const shares = Number(h && h.shares);
+        const cost = Number(h && h.cost);
+        if (!/^\w+$/.test(code) || !(shares > 0) || !(cost > 0)) return null;
+        out[code] = { shares, cost };
+    }
+    return out;
+}
+
+function saveHoldings() {
+    try {
+        localStorage.setItem(HOLDINGS_KEY, JSON.stringify(holdings));
+    } catch (e) { /* 無痕或封鎖儲存時只在這次瀏覽有效 */ }
+}
+
+function loadHoldingsView() {
+    document.getElementById('title').innerText = '持股損益';
+    document.getElementById('error-msg').style.display = 'none';
+    const codes = Object.keys(holdings);
+    if (!codes.length) {
+        renderHoldings();
+        return;
+    }
+    Promise.all(codes.map((code) =>
+        fetch(getDataUrl(code, '1d'), { cache: 'no-store' })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+    )).then((files) => {
+        if (currentView !== 'holdings') return;
+        holdingQuotes = {};
+        files.forEach((d) => {
+            if (d && d.close && d.close.length) holdingQuotes[d.code] = { ...calcQuoteSummary(d, EX_RIGHTS[d.code] || []), updatedAt: d.updated_at };
+        });
+        renderHoldings();
+    });
+}
+
+function renderHoldings() {
+    const color = (v) => (v > 0 ? UP_COLOR : v < 0 ? DOWN_COLOR : '#e1e1e6');
+    const ntd = (v) => (v == null ? '-' : `<span style="color:${color(v)}">${v > 0 ? '+' : ''}${Math.round(v).toLocaleString()}</span>`);
+    const pct = (v) => (v == null ? '-' : `<span style="color:${color(v)}">${v > 0 ? '+' : ''}${v.toFixed(2)}%</span>`);
+    const rows = Object.entries(holdings).map(([code, h]) => {
+        const q = holdingQuotes[code] || {};
+        return { code, ...h, close: q.close ?? null, ...calcHolding(h.shares, h.cost, q.close ?? null, q.change ?? null, code.startsWith('00')) };
+    }).sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
+    const sum = (key) => rows.reduce((s, r) => s + (r[key] || 0), 0);
+    const totalValue = sum('value');
+    const totalCost = rows.filter((r) => r.value != null).reduce((s, r) => s + r.costBasis, 0);  // 報酬率只算有現價的
+    const totalPnl = sum('pnl');
+
+    const body = rows.map((r) => `
+        <tr data-code="${r.code}">
+            <td class="holding-name"><b>${r.code}</b> <span>${STOCK_NAMES[r.code] || ''}</span></td>
+            <td><input class="holding-input" type="number" min="1" step="1" data-field="shares" value="${r.shares}"></td>
+            <td><input class="holding-input" type="number" min="0.01" step="0.01" data-field="cost" value="${r.cost}"></td>
+            <td>${r.close ?? '-'}</td>
+            <td>${r.value == null ? '-' : Math.round(r.value).toLocaleString()}</td>
+            <td>${ntd(r.dayPnl)}</td>
+            <td>${ntd(r.pnl)}</td>
+            <td>${pct(r.pnlPct)}</td>
+            <td>${r.value == null || !totalValue ? '-' : `${((r.value / totalValue) * 100).toFixed(1)}%`}</td>
+            <td><button class="holding-remove" type="button" title="移除">×</button></td>
+        </tr>`).join('');
+    const options = allCodes().filter((c) => !holdings[c]).map((c) => `<option value="${c}">${c} ${STOCK_NAMES[c] || ''}</option>`).join('');
+    const table = document.getElementById('holdings-table');
+    table.innerHTML = `
+        <thead><tr><th>股票</th><th>股數</th><th>成交均價</th><th>現價</th><th>市值</th><th>當日損益</th><th>未實現損益</th><th>報酬率</th><th>配置</th><th></th></tr></thead>
+        <tbody>${body}</tbody>
+        <tfoot>
+            ${rows.length ? `<tr class="holding-total">
+                <td>合計 ${rows.length} 檔</td><td></td><td></td><td></td>
+                <td>${Math.round(totalValue).toLocaleString()}</td>
+                <td>${ntd(sum('dayPnl'))}</td><td>${ntd(totalPnl)}</td>
+                <td>${pct(totalCost ? (totalPnl / totalCost) * 100 : null)}</td><td></td><td></td>
+            </tr>` : ''}
+            <tr class="holding-add">
+                <td><select id="holding-add-code">${options}</select></td>
+                <td><input class="holding-input" id="holding-add-shares" type="number" min="1" step="1" placeholder="股數"></td>
+                <td><input class="holding-input" id="holding-add-cost" type="number" min="0.01" step="0.01" placeholder="均價"></td>
+                <td colspan="7" style="text-align:left"><button class="edit-button" id="holding-add" type="button">新增持股</button></td>
+            </tr>
+        </tfoot>`;
+
+    const updated = Object.values(holdingQuotes).map((q) => q.updatedAt).filter(Boolean).sort().pop();
+    document.getElementById('subtitle').innerText = rows.length
+        ? `共 ${rows.length} 檔 | 日 K 收盤價${updated ? ` | 更新：${updated}` : ''}`
+        : '尚未輸入持股，從下方選股票、填股數與成交均價新增';
+
+    table.querySelectorAll('tbody tr').forEach((tr) => {
+        const code = tr.dataset.code;
+        tr.querySelector('.holding-name').addEventListener('click', () => {
+            switchView('kline');
+            switchStock(code);
+        });
+        tr.querySelectorAll('.holding-input').forEach((input) => {
+            input.addEventListener('change', () => {
+                const v = Number(input.value);
+                if (v > 0) holdings[code][input.dataset.field] = v;
+                saveHoldings();
+                renderHoldings();
+            });
+        });
+        tr.querySelector('.holding-remove').addEventListener('click', () => {
+            if (!confirm(`移除 ${code} ${STOCK_NAMES[code] || ''} 的持股？`)) return;
+            delete holdings[code];
+            saveHoldings();
+            renderHoldings();
+        });
+    });
+    document.getElementById('holding-add').addEventListener('click', () => {
+        const code = document.getElementById('holding-add-code').value;
+        const shares = Number(document.getElementById('holding-add-shares').value);
+        const cost = Number(document.getElementById('holding-add-cost').value);
+        if (!code || !(shares > 0) || !(cost > 0)) {
+            alert('請選股票並填入大於 0 的股數與成交均價');
+            return;
+        }
+        holdings[code] = { shares, cost };
+        saveHoldings();
+        loadHoldingsView();  // 新股票要抓現價
+    });
+}
+
+document.getElementById('holdings-export').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(holdings, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'holdings.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+});
+
+document.getElementById('holdings-import').addEventListener('click', () => document.getElementById('holdings-file').click());
+document.getElementById('holdings-file').addEventListener('change', (event) => {
+    const file = event.target.files[0];
+    event.target.value = '';  // 同一個檔案可以再匯入一次
+    if (!file) return;
+    file.text().then((text) => {
+        let data = null;
+        try {
+            data = validHoldings(JSON.parse(text));
+        } catch (e) { /* 不是 JSON */ }
+        if (!data) {
+            alert('匯入失敗：檔案格式不符，需為匯出的 holdings.json');
+            return;
+        }
+        if (Object.keys(holdings).length && !confirm(`匯入 ${Object.keys(data).length} 檔持股，會取代目前的 ${Object.keys(holdings).length} 檔，確定？`)) return;
+        holdings = data;
+        saveHoldings();
+        loadHoldingsView();
+    });
+});
 
 function loadRrgData() {
     const errorEl = document.getElementById('error-msg');
@@ -1118,6 +1294,7 @@ setInterval(() => {
     if (currentView === 'backtest' || currentView === 'fundamental') return;
     if (currentView === 'rrg') loadRrgData();
     else if (currentView === 'list') loadList();
+    else if (currentView === 'holdings') loadHoldingsView();
     else loadStockData(true);
 }, 60000);
 
@@ -1718,6 +1895,19 @@ function renderProfessionalChart(data, timeframeLabel) {
                 data: marketOverlay.values.map(round2),
                 lineStyle: { width: 1.5, color: MARKET_COLOR },
                 itemStyle: { color: MARKET_COLOR }
+            }] : []),
+            // 持股成本線（成交均價，未含手續費）：用整條等值的線而非 markLine，價格軸才會把成本納入範圍
+            ...(holdings[data.code] ? [{
+                name: '成本',
+                type: 'line',
+                xAxisIndex: 0,
+                yAxisIndex: 0,
+                symbol: 'none',
+                silent: true,
+                data: data.timeline.map(() => holdings[data.code].cost),
+                lineStyle: { width: 1, type: 'dashed', color: COST_LINE_COLOR },
+                itemStyle: { color: COST_LINE_COLOR },
+                endLabel: { show: true, align: 'right', offset: [0, -8], color: COST_LINE_COLOR, formatter: `成本 ${holdings[data.code].cost}` }
             }] : []),
             ...(chartPrefs.sar ? [{
                 name: 'SAR',
