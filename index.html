@@ -419,8 +419,7 @@
             box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
             display: flex;
             flex-direction: column;
-            flex: 1;
-            min-height: 0;
+            flex: 1 0 auto;
         }
 
         .header-section {
@@ -504,8 +503,13 @@
 
         .timeframe-button:hover,
         .view-button:hover,
-        .sub-button:hover {
+        .sub-button:hover:not(:disabled) {
             color: var(--text-strong);
+        }
+
+        .sub-button:disabled {
+            opacity: 0.35;
+            cursor: not-allowed;
         }
 
         .view-button.active {

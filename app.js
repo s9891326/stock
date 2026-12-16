@@ -49,6 +49,7 @@ const SAR_COLOR = '#f5a623';
 const BIG_BUY_DIFF_PCT = { daily: 20, hourly: 40 };
 const SIGNAL_COLOR = '#facc15';
 const SUB_CHARTS = ['volume', 'kd', 'macd', 'rsi', 'insti', 'margin'];
+const MAX_SUBS = 3;
 const INSTI_SERIES = [
     { key: 'foreign', name: '外資', color: '#60a5fa' },
     { key: 'trust', name: '投信', color: '#fb923c' },
@@ -62,11 +63,14 @@ let marketOverlay = null;  // 目前 K 線圖上的大盤疊圖，縮放時重�
 let chartPrefs = loadPrefs();
 
 function loadPrefs() {
-    const prefs = { ma5: true, ma20: true, ma60: true, sar: true, signals: true, adjusted: false, market: false, sub: 'volume', listMode: 'table' };
+    const prefs = { ma5: true, ma20: true, ma60: true, sar: true, signals: true, adjusted: false, market: false, subs: ['volume'], listMode: 'table' };
     try {
         Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY)) || {});
     } catch (e) { /* 無痕或封鎖儲存時用預設值 */ }
-    if (!SUB_CHARTS.includes(prefs.sub)) prefs.sub = 'volume';
+    // 舊版偏好只存一個副圖（sub 字串），轉成陣列
+    if (!Array.isArray(prefs.subs) || 'sub' in prefs) prefs.subs = SUB_CHARTS.includes(prefs.sub) ? [prefs.sub] : ['volume'];
+    delete prefs.sub;
+    prefs.subs = SUB_CHARTS.filter((t) => prefs.subs.includes(t)).slice(0, MAX_SUBS);
     return prefs;
 }
 
@@ -86,8 +90,12 @@ function updateIndicatorButtons() {
     document.querySelectorAll('.indicator-chip').forEach((button) => {
         button.classList.toggle('active', !!chartPrefs[button.dataset.indicator]);
     });
+    const full = chartPrefs.subs.length >= MAX_SUBS;
     document.querySelectorAll('.sub-button[data-sub]').forEach((button) => {
-        button.classList.toggle('active', button.dataset.sub === chartPrefs.sub);
+        const on = chartPrefs.subs.includes(button.dataset.sub);
+        button.classList.toggle('active', on);
+        button.disabled = full && !on;
+        button.title = button.disabled ? `最多同時顯示 ${MAX_SUBS} 個副圖` : '';
     });
 }
 
@@ -1189,7 +1197,12 @@ document.querySelectorAll('.indicator-chip').forEach((button) => {
 });
 
 document.querySelectorAll('.sub-button[data-sub]').forEach((button) => {
-    button.addEventListener('click', () => setChartPref('sub', button.dataset.sub));
+    // 副圖可多選，顯示順序固定照按鈕順序
+    button.addEventListener('click', () => {
+        const type = button.dataset.sub;
+        const on = chartPrefs.subs.includes(type);
+        setChartPref('subs', SUB_CHARTS.filter((t) => (t === type ? !on : chartPrefs.subs.includes(t))));
+    });
 });
 updateIndicatorButtons();
 
@@ -1366,9 +1379,9 @@ function valuationStats(v, daily, stat) {
 }
 
 // 副圖：回傳軸名稱、series 與提示框文字
-function buildSubChart(type, data) {
+function buildSubChart(type, data, xi, yi) {
     const line = (name, values, color, extra = {}) => ({
-        name, type: 'line', xAxisIndex: 2, yAxisIndex: 2, symbol: 'none',
+        name, type: 'line', xAxisIndex: xi, yAxisIndex: yi, symbol: 'none',
         data: values.map(round2), lineStyle: { width: 1.2, color }, itemStyle: { color }, ...extra
     });
     const guides = (a, b) => ({
@@ -1392,7 +1405,7 @@ function buildSubChart(type, data) {
             name: 'MACD',
             series: [
                 {
-                    name: 'OSC', type: 'bar', xAxisIndex: 2, yAxisIndex: 2,
+                    name: 'OSC', type: 'bar', xAxisIndex: xi, yAxisIndex: yi,
                     data: osc.map((v) => ({ value: round2(v), itemStyle: { color: v >= 0 ? UP_COLOR : DOWN_COLOR } }))
                 },
                 line('DIF', dif, '#f5d76e'),
@@ -1418,7 +1431,7 @@ function buildSubChart(type, data) {
         return {
             name: data.timeframe === '60m' ? '法人(僅日K以上)' : hasInsti ? '法人(張)' : '法人(尚無資料)',
             series: INSTI_SERIES.map((s) => ({
-                name: s.name, type: 'bar', stack: 'insti', xAxisIndex: 2, yAxisIndex: 2,
+                name: s.name, type: 'bar', stack: 'insti', xAxisIndex: xi, yAxisIndex: yi,
                 data: values(s.key), itemStyle: { color: s.color }
             })),
             tooltip: (i) => (INSTI_SERIES.every((s) => values(s.key)[i] == null) ? '法人 無資料'
@@ -1438,7 +1451,7 @@ function buildSubChart(type, data) {
             series: [
                 line('融資', margin, MARGIN_COLOR),
                 line('融券', short, SHORT_COLOR),
-                line('券資比', ratio, RATIO_COLOR, { yAxisIndex: 3, lineStyle: { width: 1.2, color: RATIO_COLOR, type: 'dashed' } })
+                line('券資比', ratio, RATIO_COLOR, { yAxisIndex: yi + 1, lineStyle: { width: 1.2, color: RATIO_COLOR, type: 'dashed' } })
             ],
             tooltip: (i) => (margin[i] == null ? '融資券 無資料'
                 : `<span style="color:${MARGIN_COLOR}">融資</span> ${lots(margin[i])}　<span style="color:${SHORT_COLOR}">融券</span> ${lots(short[i])} 張　`
@@ -1451,7 +1464,7 @@ function buildSubChart(type, data) {
     return {
         name: hasVolume ? '成交量(張)' : '成交量(尚無資料)',
         series: [{
-            name: '成交量', type: 'bar', xAxisIndex: 2, yAxisIndex: 2,
+            name: '成交量', type: 'bar', xAxisIndex: xi, yAxisIndex: yi,
             data: volume.map((v, i) => ({
                 value: v, itemStyle: { color: data.close[i] >= data.open[i] ? UP_COLOR : DOWN_COLOR }
             }))
@@ -1497,7 +1510,25 @@ function renderProfessionalChart(data, timeframeLabel) {
 
     const maLines = MA_LINES.filter((m) => chartPrefs[m.key])
         .map((m) => ({ ...m, values: calcMA(data.close, m.period) }));
-    const sub = buildSubChart(chartPrefs.sub, data);
+    // 副圖依序放在第 3 格之後；有右軸（融資券的券資比）的多佔一個 y 軸
+    let nextY = 2;
+    const subs = chartPrefs.subs.map((type, k) => {
+        const sub = buildSubChart(type, data, 2 + k, nextY);
+        nextY += sub.rightAxis ? 2 : 1;
+        return sub;
+    });
+
+    // 各格固定像素高度、由下往上排，主圖佔剩下的高度；副圖越多整張圖越高，頁面改為捲動
+    const PANE_GAP = 28;
+    const panes = [{ height: 80 }, ...subs.map(() => ({ height: 90 }))];
+    let bottom = 56;  // 最下面一格留給時間刻度與縮放條
+    for (let k = panes.length - 1; k >= 0; k--) {
+        panes[k].bottom = bottom;
+        bottom += panes[k].height + PANE_GAP;
+    }
+    chartDom.style.minHeight = `${640 + Math.max(0, subs.length - 1) * (90 + PANE_GAP)}px`;
+    myChart.resize();
+    const xIndexes = panes.map((_, k) => k + 1).concat(0);
 
     const isDaily = data.timeframe === '1d' || currentTimeframe === '1d';
     const signals = findSignals(data, sar, isDaily ? BIG_BUY_DIFF_PCT.daily : BIG_BUY_DIFF_PCT.hourly);
@@ -1576,7 +1607,7 @@ function renderProfessionalChart(data, timeframeLabel) {
             rows.push(`大戶買進 <span style="color:${UP_COLOR}">${money(buy)}</span>　賣出 <span style="color:${DOWN_COLOR}">${money(sell)}</span>`);
         }
         rows.push(data.force[i] == null ? '大戶力道 無資料' : `大戶淨力道 ${data.force[i].toLocaleString()} 張`);
-        rows.push(sub.tooltip(i));
+        subs.forEach((sub) => rows.push(sub.tooltip(i)));
         return rows.join('<br/>');
     };
 
@@ -1595,15 +1626,14 @@ function renderProfessionalChart(data, timeframeLabel) {
             link: [{ xAxisIndex: 'all' }]
         },
         grid: [
-            { left: '5%', right: '5%', top: '4%', height: '48%' },
-            { left: '5%', right: '5%', top: '57%', height: '13%' },
-            { left: '5%', right: '5%', top: '75%', height: '13%' }
+            { left: '5%', right: '5%', top: 24, bottom },
+            ...panes.map((p) => ({ left: '5%', right: '5%', bottom: p.bottom, height: p.height }))
         ],
         dataZoom: [
-            { type: 'inside', xAxisIndex: [0, 1, 2], start: 0, end: 100 },
-            { type: 'slider', xAxisIndex: [0, 1, 2], bottom: 8, height: 18, borderColor: '#2d2d3d', fillerColor: 'rgba(59, 130, 246, 0.18)', textStyle: { color: '#8a8a9e' } }
+            { type: 'inside', xAxisIndex: xIndexes, start: 0, end: 100 },
+            { type: 'slider', xAxisIndex: xIndexes, bottom: 8, height: 18, borderColor: '#2d2d3d', fillerColor: 'rgba(59, 130, 246, 0.18)', textStyle: { color: '#8a8a9e' } }
         ],
-        xAxis: [categoryAxis(0, false), categoryAxis(1, false), categoryAxis(2, true)],
+        xAxis: [categoryAxis(0, false), ...panes.map((_, k) => categoryAxis(k + 1, k === panes.length - 1))],
         yAxis: [
             {
                 type: 'value',
@@ -1622,29 +1652,31 @@ function renderProfessionalChart(data, timeframeLabel) {
                 axisLabel: { color: '#aaa', formatter: kFormatter },
                 splitLine: { lineStyle: { color: '#222' } }
             },
-            {
-                type: 'value',
-                gridIndex: 2,
-                name: sub.name,
-                min: sub.min,
-                max: sub.max,
-                scale: sub.min == null,
-                splitNumber: 2,
-                nameTextStyle: { color: '#aaa', align: 'left' },
-                axisLabel: { color: '#aaa', formatter: kFormatter },
-                splitLine: { lineStyle: { color: '#222' } }
-            },
-            ...(sub.rightAxis ? [{
-                type: 'value',
-                gridIndex: 2,
-                position: 'right',
-                name: sub.rightAxis,
-                scale: true,
-                splitNumber: 2,
-                nameTextStyle: { color: '#aaa', align: 'right' },
-                axisLabel: { color: '#aaa' },
-                splitLine: { show: false }
-            }] : [])
+            ...subs.flatMap((sub, k) => [
+                {
+                    type: 'value',
+                    gridIndex: 2 + k,
+                    name: sub.name,
+                    min: sub.min,
+                    max: sub.max,
+                    scale: sub.min == null,
+                    splitNumber: 2,
+                    nameTextStyle: { color: '#aaa', align: 'left' },
+                    axisLabel: { color: '#aaa', formatter: kFormatter },
+                    splitLine: { lineStyle: { color: '#222' } }
+                },
+                ...(sub.rightAxis ? [{
+                    type: 'value',
+                    gridIndex: 2 + k,
+                    position: 'right',
+                    name: sub.rightAxis,
+                    scale: true,
+                    splitNumber: 2,
+                    nameTextStyle: { color: '#aaa', align: 'right' },
+                    axisLabel: { color: '#aaa' },
+                    splitLine: { show: false }
+                }] : [])
+            ])
         ],
         series: [
             {
@@ -1703,7 +1735,7 @@ function renderProfessionalChart(data, timeframeLabel) {
                 yAxisIndex: 1,
                 data: barData
             },
-            ...sub.series
+            ...subs.flatMap((sub) => sub.series)
         ]
     };
 
