@@ -41,6 +41,7 @@ let lastChart = null;  // 最近一次畫的 K 線資料，切換指標時直接
 const PREFS_KEY = 'chart_prefs';
 const MA_LINES = [
     { key: 'ma5', name: 'MA5', period: 5, color: '#f5d76e' },
+    { key: 'ma10', name: 'MA10', period: 10, color: '#f472b6' },
     { key: 'ma20', name: 'MA20', period: 20, color: '#c084fc' },
     { key: 'ma60', name: 'MA60', period: 60, color: '#38bdf8' }
 ];
@@ -65,7 +66,7 @@ let marketOverlay = null;  // 目前 K 線圖上的大盤疊圖，縮放時重�
 let chartPrefs = loadPrefs();
 
 function loadPrefs() {
-    const prefs = { ma5: true, ma20: true, ma60: true, boll: false, sar: true, signals: true, adjusted: false, market: false, log: false, subs: ['volume'], listMode: 'table' };
+    const prefs = { ma5: true, ma10: true, ma20: true, ma60: true, boll: false, sar: true, signals: true, adjusted: false, market: false, log: false, subs: ['volume'], listMode: 'table' };
     try {
         Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY)) || {});
     } catch (e) { /* 無痕或封鎖儲存時用預設值 */ }
@@ -1707,7 +1708,7 @@ function buildSubChart(type, data, xi, yi) {
     const volume = Array.isArray(data.volume) ? data.volume : [];
     const hasVolume = volume.some((v) => v != null);
     // 均量線（沿用 MA5 / MA20 的顏色）：窗內有缺值就不畫
-    const volumeMA = hasVolume ? MA_LINES.filter((m) => m.period <= 20).map((m) => ({
+    const volumeMA = hasVolume ? MA_LINES.filter((m) => m.period === 5 || m.period === 20).map((m) => ({
         name: `均量${m.period}`, color: m.color,
         values: calcMA(volume.map((v) => v ?? NaN), m.period).map((v) => (Number.isNaN(v) ? null : v))
     })) : [];
