@@ -3,6 +3,7 @@ import sys
 import json
 import datetime
 import re
+import numpy as np
 import pandas as pd
 import requests
 import shioaji as sj
@@ -12,7 +13,11 @@ from market_calendar import is_market_closed, update_holidays
 
 LOOKBACK_DAYS = 60  # 逐筆 tick 期間：大戶力道與 60 分 K
 HISTORY_DAYS = 371  # 日 K 歷史期間（1 分 K 聚合，比 tick 省流量）；52 週 + 1 週緩衝，供 52 週高低
-BIG_ORDER_VALUE = 5_000_000  # 單筆主動單(掃單還原後)成交金額 >= 500 萬視為大戶單
+# 大戶單門檻依個股調整：前 20 個交易日的主動單(掃單還原後)由大到小累加、佔成交額 40% 處的單筆金額，
+# 但不低於當日均價 2 張。固定金額門檻在大型股太低(台積電 500 萬僅約 2.5 張)、小型股幾乎沒有大單
+BIG_ORDER_SHARE = 0.4
+BIG_ORDER_WINDOW = 20
+BIG_ORDER_MIN_LOTS = 2
 TW_TZ = datetime.timezone(datetime.timedelta(hours=8))  # CI 主機為 UTC，更新時間需轉台灣時間
 EX_RIGHTS_PATH = "data/ex_rights.json"
 ALL_STOCKS_PATH = "data/all_stocks.json"
@@ -187,6 +192,38 @@ def save_chart_payload(code, timeframe, payload):
     os.makedirs(f"data/{timeframe}", exist_ok=True)
     with open(f"data/{timeframe}/{code}.json", "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False)
+
+
+def weighted_quantile(values, share):
+    """主動單金額由大到小累加到總額 share 時的單筆金額：≥ 此金額的單合計約佔成交額 share。"""
+    v = np.sort(values)[::-1]
+    return float(v[np.searchsorted(np.cumsum(v) / v.sum(), share)])
+
+
+def mark_big_orders(day_orders, carried=None):
+    """依每日門檻標出大戶單，算出力道與金額欄位。day_orders 為依日期排序的每日主動單。
+    當日門檻只用前 BIG_ORDER_WINDOW 個交易日計算(不看當日及之後)；沒有前期資料時用 carried
+    (上次完整重建存下的門檻)，仍沒有才用當日。回傳全部主動單，以及含最後一天算出、供下一個交易日用的門檻。"""
+    marked = []
+    for i, o in enumerate(day_orders):
+        prior = day_orders[max(0, i - BIG_ORDER_WINDOW):i]
+        if prior:
+            base = weighted_quantile(pd.concat(prior)["value"].to_numpy(), BIG_ORDER_SHARE)
+        else:
+            base = carried or weighted_quantile(o["value"].to_numpy(), BIG_ORDER_SHARE)
+        # value / volume = 當日均價 1 張的金額
+        threshold = max(base, BIG_ORDER_MIN_LOTS * o["value"].sum() / o["volume"].sum())
+        is_big = o["value"] >= threshold
+        o = o.assign(
+            force=(o["volume"] * o["direction"]).where(is_big, 0),
+            # 大戶買進/賣出金額(僅大戶單);總成交金額為全部主動單加總
+            big_buy=o["value"].where(is_big & (o["direction"] == 1), 0.0),
+            big_sell=o["value"].where(is_big & (o["direction"] == -1), 0.0),
+            turnover=o["value"],
+        )
+        marked.append(o)
+    recent = pd.concat(day_orders[-BIG_ORDER_WINDOW:])["value"].to_numpy()
+    return pd.concat(marked, ignore_index=True), weighted_quantile(recent, BIG_ORDER_SHARE)
 
 
 def aggregate_timeframe(df_price, df_force, rule):
@@ -401,35 +438,7 @@ def main():
                         orders = df_cont.groupby(
                             ["datetime", "direction"], as_index=False
                         ).agg(volume=("volume", "sum"), value=("value", "sum"))
-
-                        orders["force"] = 0
-                        is_big_order = orders["value"] >= BIG_ORDER_VALUE
-                        orders.loc[is_big_order, "force"] = (
-                            orders["volume"] * orders["direction"]
-                        )
-
-                        # 大戶買進/賣出金額(僅大戶單);總成交金額為全部主動單加總
-                        orders["big_buy"] = 0.0
-                        orders["big_sell"] = 0.0
-                        orders.loc[
-                            is_big_order & (orders["direction"] == 1), "big_buy"
-                        ] = orders["value"]
-                        orders.loc[
-                            is_big_order & (orders["direction"] == -1), "big_sell"
-                        ] = orders["value"]
-                        orders["turnover"] = orders["value"]
-
-                        all_order_dfs.append(
-                            orders[
-                                [
-                                    "datetime",
-                                    "force",
-                                    "big_buy",
-                                    "big_sell",
-                                    "turnover",
-                                ]
-                            ]
-                        )
+                        all_order_dfs.append(orders)  # 大戶單門檻要用前期資料,全部日期抓完再標
                 except Exception as e:
                     print(f"跳過 {date_str} 異常交易日: {e}")
 
@@ -451,7 +460,10 @@ def main():
                 continue
 
             df_price = pd.concat(all_price_dfs, ignore_index=True).set_index("datetime")
-            df_force = pd.concat(all_order_dfs, ignore_index=True).set_index("datetime")
+            # 只抓今天時,門檻沿用上次完整重建存下的(由今天之前 20 個交易日算出)
+            carried = (load_payload(code, "1d") or {}).get("big_threshold") if incremental else None
+            df_force, next_threshold = mark_big_orders(all_order_dfs, carried)
+            df_force = df_force.set_index("datetime")
 
             # 滾動洗鍊成 60 分鐘 K 線結構,鎖定常規搓合時段 (09:00 ~ 13:30)
             df_60m = aggregate_timeframe(df_price, df_force, "60Min").between_time(
@@ -466,6 +478,8 @@ def main():
 
             result_60m = build_chart_payload(code, contract, df_60m, "60m")
             result_1d = build_chart_payload(code, contract, df_1d, "1d")
+            # 下一個交易日的大戶單門檻(元,未套 2 張下限);只抓今天時不更新,等完整重建以完整 20 日重算
+            result_1d["big_threshold"] = carried if incremental else round(next_threshold)
 
             if incremental:
                 for tf, result in (("60m", result_60m), ("1d", result_1d)):
