@@ -489,6 +489,10 @@ function switchStock(code) {
         loadFundamental();
         return;
     }
+    if (currentView === 'notes') {
+        loadNotes();
+        return;
+    }
     if (currentView !== 'kline') {
         switchView('kline');  // 在籌碼輪動 / 回測分頁點個股時切回 K 線
         return;
@@ -505,7 +509,7 @@ function switchTimeframe(timeframe) {
 }
 
 function switchView(view) {
-    if (!['kline', 'list', 'holdings', 'rrg', 'backtest', 'fundamental'].includes(view)) return;
+    if (!['kline', 'list', 'holdings', 'rrg', 'backtest', 'fundamental', 'notes'].includes(view)) return;
     if (currentView === view) return;
     currentView = view;
     document.querySelectorAll('.view-button').forEach((button) => {
@@ -514,11 +518,12 @@ function switchView(view) {
     document.querySelector('.timeframe-toggle').style.display = view === 'kline' ? '' : 'none';
     document.getElementById('indicator-bar').style.display = view === 'kline' ? '' : 'none';
     document.getElementById('quote-bar').style.display = view === 'kline' ? '' : 'none';
-    document.getElementById('ext-links').style.display = ['kline', 'fundamental'].includes(view) ? '' : 'none';
-    document.getElementById('chart-container').style.display = ['backtest', 'list', 'holdings'].includes(view) ? 'none' : '';
+    document.getElementById('ext-links').style.display = ['kline', 'fundamental', 'notes'].includes(view) ? '' : 'none';
+    document.getElementById('chart-container').style.display = ['backtest', 'list', 'holdings', 'notes'].includes(view) ? 'none' : '';
     document.getElementById('backtest-view').hidden = view !== 'backtest';
     document.getElementById('list-view').hidden = view !== 'list';
     document.getElementById('holdings-view').hidden = view !== 'holdings';
+    document.getElementById('notes-view').hidden = view !== 'notes';
     document.getElementById('error-msg').style.display = 'none';
     if (view === 'backtest') {
         loadBacktest();
@@ -530,6 +535,10 @@ function switchView(view) {
     }
     if (view === 'holdings') {
         loadHoldingsView();
+        return;
+    }
+    if (view === 'notes') {
+        loadNotes();
         return;
     }
     if (myChart) myChart.resize();  // 圖表區隱藏期間視窗可能改變大小
@@ -1030,6 +1039,80 @@ function loadRrgData() {
     });
 }
 
+// 報告分頁：video_notes/build_notes.py 輸出的 data/notes（老王頻道日報、週報裡提到這檔股票的摘要）
+function loadNotes() {
+    const code = currentStockCode;
+    const view = document.getElementById('notes-view');
+    document.getElementById('title').innerText = `${code} ${STOCK_NAMES[code] || ''} 報告`;
+    document.getElementById('subtitle').innerText = '載入資料中...';
+    renderExtLinks(code);
+    view.replaceChildren();
+    fetch(`./data/notes/${code}.json`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null)
+        .then((d) => {
+            if (code === currentStockCode && currentView === 'notes') renderNotes(view, d);
+        });
+}
+
+function renderNotes(view, d) {
+    const el = (tag, cls, text) => {
+        const node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (text != null) node.textContent = text;
+        return node;
+    };
+    const subtitle = document.getElementById('subtitle');
+    if (!d) {
+        subtitle.innerText = '日報、週報尚未提到這檔股票';
+        view.append(el('div', 'notes-empty', '老王頻道的日報、週報目前都沒有提到這檔股票。'));
+        return;
+    }
+    const counts = {};
+    d.mentions.forEach((m) => { const k = m.stance_key || '其他'; counts[k] = (counts[k] || 0) + 1; });
+    subtitle.innerText = [
+        `日報提到 ${d.mentions.length} 次`,
+        ...Object.entries(counts).map(([k, n]) => `${k} ${n}`),
+        `最近 ${d.mentions.length ? d.mentions[0].date : d.updated}`
+    ].join('｜');
+
+    const stanceClass = (k) => (k === '偏多' ? 'up' : k === '偏空' ? 'down' : '');
+    const ownName = STOCK_NAMES[d.code] || d.name;
+    if (d.mentions.length) view.append(el('h2', null, '日報提到'));
+    d.mentions.forEach((m) => {
+        const card = el('div', 'notes-card');
+        const head = el('div', 'notes-head');
+        head.append(el('b', null, m.date), el('span', null, m.show));
+        head.append(el('span', `notes-stance ${stanceClass(m.stance_key)}`, m.stance || '—'));
+        if (m.label !== ownName) head.append(el('span', 'notes-sub', `原文：${m.label}`));
+        if (m.uncertain) head.append(el('span', 'notes-sub', '名稱存疑'));
+        if (m.url) {
+            const a = el('a', null, `▶ ${m.time || '影片'}`);
+            a.href = m.t == null ? m.url : `${m.url}${m.url.includes('?') ? '&' : '?'}t=${m.t}s`;
+            a.target = '_blank';
+            a.rel = 'noopener';
+            head.append(a);
+        }
+        card.append(head, el('div', null, m.thesis));
+        if (m.condition && m.condition !== '—') card.append(el('div', 'notes-sub', `關鍵條件：${m.condition}`));
+        card.append(el('div', 'notes-sub', m.title));
+        view.append(card);
+    });
+
+    if (d.weekly.length) view.append(el('h2', null, '週報彙整'));
+    d.weekly.forEach((w) => {
+        const card = el('div', 'notes-card');
+        const head = el('div', 'notes-head');
+        head.append(el('b', null, w.week), el('span', 'notes-sub', w.period));
+        if (w.label !== ownName) head.append(el('span', 'notes-sub', `原文：${w.label}`));
+        if (w.uncertain) head.append(el('span', 'notes-sub', '名稱存疑'));
+        card.append(head);
+        Object.entries(w.cells).forEach(([k, v]) => card.append(el('div', null, `${k}：${v}`)));
+        view.append(card);
+    });
+    view.append(el('p', 'backtest-note', '內容為節目日報、週報的整理（逐字稿為機器轉錄，名稱與數字可能有誤，請點時間碼回影片對照）；傾向是講者當時的說法，不代表本站立場，非投資建議。'));
+}
+
 // 基本面分頁：fetch_fundamental.py 輸出的 data/fundamental（公開資訊觀測站的月營收、季報、股利）
 const FUND_COLORS = {
     revenue: '#60a5fa', yoy: '#f5a623', eps: '#a78bfa',
@@ -1330,7 +1413,7 @@ function renderMarketBar() {
 setInterval(() => {
     if (document.hidden) return;
     marketReady = loadMarket();
-    if (currentView === 'backtest' || currentView === 'fundamental') return;
+    if (['backtest', 'fundamental', 'notes'].includes(currentView)) return;
     if (currentView === 'rrg') loadRrgData();
     else if (currentView === 'list') loadList();
     else if (currentView === 'holdings') loadHoldingsView();
@@ -1349,6 +1432,7 @@ window.addEventListener('popstate', (event) => {
     buildStockList(document.getElementById('stock-search').value);
     updateTimeframeButtons();
     if (currentView === 'fundamental') loadFundamental();
+    else if (currentView === 'notes') loadNotes();
     else if (currentView !== 'kline') switchView('kline');
     else loadStockData();
 });
@@ -2163,14 +2247,14 @@ document.getElementById('draw-clear').addEventListener('click', () => {
     redrawKline();
 });
 
-// 鍵盤快捷鍵：↑↓ 依側邊欄順序換股（K 線、基本面分頁）、1～4 切換週期（K 線分頁）、Esc 取消畫線
+// 鍵盤快捷鍵：↑↓ 依側邊欄順序換股（K 線、基本面、報告分頁）、1～4 切換週期（K 線分頁）、Esc 取消畫線
 const TIMEFRAME_KEYS = Object.keys(TIMEFRAMES);  // 60m / 1d / 1w / 1mo，與週期按鈕順序相同
 document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || editing) return;
     if (event.target.closest && event.target.closest('input, textarea, select, [contenteditable]')) return;
     if (event.key === 'Escape' && drawTool) {
         setDrawTool(null);
-    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && ['kline', 'fundamental'].includes(currentView)) {
+    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && ['kline', 'fundamental', 'notes'].includes(currentView)) {
         const items = [...document.querySelectorAll('#stock-list .stock-item')];
         if (!items.length) return;
         event.preventDefault();

@@ -841,6 +841,76 @@
             color: var(--muted);
         }
 
+        /* 報告分頁：影片日報 / 週報提到這檔股票的摘要 */
+        .notes-view[hidden] {
+            display: none;
+        }
+
+        .notes-view h2 {
+            margin: 18px 0 8px;
+            font-size: 14px;
+            color: var(--text-2);
+        }
+
+        .notes-card {
+            margin-bottom: 10px;
+            padding: 12px 14px;
+            background: var(--card);
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            font-size: 13px;
+            line-height: 1.7;
+        }
+
+        .notes-head {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 4px 10px;
+            margin-bottom: 4px;
+            color: var(--text-2);
+        }
+
+        .notes-head b {
+            color: var(--text-strong);
+        }
+
+        .notes-stance {
+            padding: 1px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            background: var(--raised);
+            color: var(--text-2);
+        }
+
+        .notes-stance.up {
+            background: rgba(235, 77, 75, 0.16);
+            color: var(--up);
+        }
+
+        .notes-stance.down {
+            background: rgba(46, 204, 113, 0.16);
+            color: var(--down);
+        }
+
+        .notes-head a {
+            color: var(--accent-soft);
+            text-decoration: none;
+        }
+
+        .notes-head a:hover {
+            text-decoration: underline;
+        }
+
+        .notes-sub {
+            color: var(--muted);
+        }
+
+        .notes-empty {
+            padding: 24px 0;
+            color: var(--muted);
+        }
+
         /* 清單分頁 */
         .list-view {
             overflow-x: auto;
@@ -1207,6 +1277,7 @@
                         <button class="view-button" type="button" data-view="holdings">持股</button>
                         <button class="view-button" type="button" data-view="rrg">籌碼輪動</button>
                         <button class="view-button" type="button" data-view="fundamental">基本面</button>
+                        <button class="view-button" type="button" data-view="notes">報告</button>
                         <button class="view-button" type="button" data-view="backtest">回測</button>
                     </div>
                     <div class="timeframe-toggle" aria-label="切換 K 線週期">
@@ -1284,6 +1355,7 @@
                     手續費 0.1425% 無折扣、每筆最低 20 元，與券商 App 的差距約為手續費折扣。當日損益 = 股數 × 漲跌（相對昨收或參考價）。
                 </p>
             </div>
+            <div id="notes-view" class="notes-view" hidden></div>
             <div id="backtest-view" class="backtest-view" hidden>
                 <div class="indicator-group">
                     <span class="indicator-label">持有天數</span>

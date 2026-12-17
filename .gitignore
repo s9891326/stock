@@ -316,3 +316,7 @@ cython_debug/
 .DS_Store
 # Shioaji 憑證
 *.pfx
+
+# 影片逐字稿與排程日誌只留本地
+video_notes/transcripts/
+video_notes/logs/
