@@ -3,7 +3,8 @@
 - 只抓自選股日 K（data/1d/{code}.json 的 date）出現過的交易日，假日不會產生空資料。
 - 每個資料集各自記錄已抓到的日期；當天尚未公布（法人約 15:00、融資券約 21:00）就跳過，下次執行再補。
 - 第一次執行或新增股票時往前回補，每個資料集每次最多 MAX_DATES 個交易日、請求間隔 REQUEST_INTERVAL 秒，避免被擋。
-- 欄位對不上（網站改版）或連線失敗時停止抓取、保存已抓到的部分，並以錯誤結束讓排程顯示失敗。
+- 單一日期抓取失敗（櫃買常回 5xx 或逾時）就跳過、下次再補；三個資料集各自執行，一個失敗不影響其他。
+- 同一資料集連續 MAX_FAILS 次失敗（網站掛掉、改版）才停止該資料集，保存已抓到的部分，並以錯誤結束讓排程顯示失敗。
 - 輸出 data/chip/{code}.json：{資料集: {"date": [...], 欄位: [...]}}；法人、融資券單位為張，查無資料為 null。
 """
 import json
@@ -18,6 +19,7 @@ from config import TARGET_STOCKS
 MAX_DATES = 60
 REQUEST_INTERVAL = 3  # 秒
 RETRIES = 3
+MAX_FAILS = 3  # 同一資料集連續失敗幾個日期就停止，網站掛掉時不要一直重試
 CHIP_DIR = "data/chip"
 
 
@@ -151,17 +153,23 @@ def main():
         dates[code] = set(daily["date"])
         chips[code] = load_json(f"{CHIP_DIR}/{code}.json") or {}
 
-    error = None
+    errors = []
     for name, (fetch, fields) in DATASETS.items():
         have = {code: set(chips[code].get(name, {}).get("date", [])) for code in dates}
         missing = sorted({d for code in dates for d in dates[code] - have[code]}, reverse=True)[:MAX_DATES]
         print(f"[{name}] 待抓 {len(missing)} 個交易日")
+        fails = 0
         for date in missing:  # 由近到遠，先補最新的
             try:
                 rows = fetch(date)
             except Exception as e:
-                error = f"[{name}] {date} 抓取失敗：{e}"
-                break
+                fails += 1
+                print(f"[{name}] {date} 抓取失敗，下次再補：{e}")
+                if fails >= MAX_FAILS:
+                    errors.append(f"[{name}] 連續 {MAX_FAILS} 個日期抓取失敗，停止抓取")
+                    break
+                continue
+            fails = 0
             if rows is None:
                 print(f"[{name}] {date} 尚未公布，下次再補")
                 continue
@@ -171,13 +179,11 @@ def main():
                     ds["date"].append(date)
                     for k, v in zip(fields, rows.get(code, (None,) * len(fields))):
                         ds[k].append(v)
-        if error:
-            break
 
     for code in dates:
         save_chip(code, chips[code], dates[code])
-    if error:
-        print(error)
+    if errors:
+        print("\n".join(errors))
         sys.exit(1)
     print(f"[成功] 已更新 {len(dates)} 檔籌碼資料")
 
