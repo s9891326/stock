@@ -317,6 +317,8 @@ cython_debug/
 # Shioaji 憑證
 *.pfx
 
-# 影片逐字稿與排程日誌只留本地
+# 影片逐字稿、日報、週報與排程日誌只留本地（網頁只用 data/notes）
 video_notes/transcripts/
+video_notes/summaries/
+video_notes/reports/
 video_notes/logs/
