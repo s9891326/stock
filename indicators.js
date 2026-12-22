@@ -186,11 +186,11 @@ function attachChip(daily, chip) {
     return out;
 }
 
-// 外資連買 / 連賣：從最新一筆往前數同方向（買超 > 0、賣超 < 0）的天數，遇到 0 或無資料即中斷
-function calcForeignStreak(chip) {
+// 單一法人（who：foreign 外資 / trust 投信）連買 / 連賣：從最新一筆往前數同方向（買超 > 0、賣超 < 0）的天數，遇到 0 或無資料即中斷
+function calcInstiStreak(chip, who) {
     const insti = chip && chip.insti;
     if (!insti || !insti.date.length) return null;
-    const f = insti.foreign;
+    const f = insti[who];
     const last = f.length - 1;
     const dir = Math.sign(f[last] || 0);
     let days = 0;

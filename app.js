@@ -624,6 +624,7 @@ const LIST_COLUMNS = [
     { key: 'volRatio', label: '量比', title: '今日成交量 ÷ 前 5 日均量（盤中為累計量）' },
     { key: 'diff5', label: '5 日大戶差比', title: '近 5 日（大戶買 − 大戶賣）÷ 主動單成交額，同籌碼輪動' },
     { key: 'foreign', label: '外資', title: '外資連買 / 連賣天數（盤後籌碼，晚上更新）' },
+    { key: 'trust', label: '投信', title: '投信連買 / 連賣天數（盤後籌碼，晚上更新）' },
     { key: 'sar', label: 'SAR' },
     { key: 'bias20', label: 'MA20 乖離', title: '（收盤 ÷ 20 日均線 − 1），依「還原」設定' },
     { key: 'pos52', label: '52 週位置', title: '（收盤 − 52 週低）÷（52 週高 − 52 週低），0% 為最低、100% 為最高' },
@@ -668,13 +669,14 @@ function loadList() {
             const ma20 = calcMA(src.close, 20).pop();
             const last = src.close[src.close.length - 1];
             const val = calcValuation(chip);
-            const streak = calcForeignStreak(chip);
+            const streakDays = (s) => (s ? s.dir * s.days : null);
             const rev = fund && fund.revenue;
             return {
                 ...r, code: d.code, name: d.name || STOCK_NAMES[d.code] || '', updatedAt: d.updated_at,
                 close: q.close, changePct: q.changePct, sar: r.sarUp == null ? null : r.sarUp ? 1 : 0,
                 signal: tags.join('、') || null,
-                foreign: streak ? streak.dir * streak.days : null,
+                foreign: streakDays(calcInstiStreak(chip, 'foreign')),
+                trust: streakDays(calcInstiStreak(chip, 'trust')),
                 bias20: ma20 ? (last / ma20 - 1) * 100 : null,
                 pos52: q.high52 > q.low52 ? ((q.close - q.low52) / (q.high52 - q.low52)) * 100 : null,
                 pe: val ? val.pe : null,
@@ -721,6 +723,7 @@ function renderList() {
     });
     const color = (v) => (v > 0 ? UP_COLOR : v < 0 ? DOWN_COLOR : '#e1e1e6');
     const signed = (v, digits) => (v == null ? '-' : `<span style="color:${color(v)}">${v > 0 ? '+' : ''}${v.toFixed(digits)}%</span>`);
+    const streak = (v) => (v ? `<span style="color:${color(v)}">${v > 0 ? '連買' : '連賣'} ${Math.abs(v)}</span>` : '-');
     const head = LIST_COLUMNS.map((c) => {
         const arrow = c.key === key ? (dir > 0 ? ' ▲' : ' ▼') : '';
         return `<th data-key="${c.key}"${c.title ? ` title="${c.title}"` : ''}>${c.label}${arrow}</th>`;
@@ -733,7 +736,8 @@ function renderList() {
             <td>${r.volume == null ? '-' : r.volume.toLocaleString()}</td>
             <td>${r.volRatio == null ? '-' : r.volRatio.toFixed(2)}</td>
             <td>${signed(r.diff5, 1)}</td>
-            <td>${r.foreign ? `<span style="color:${color(r.foreign)}">${r.foreign > 0 ? '連買' : '連賣'} ${Math.abs(r.foreign)}</span>` : '-'}</td>
+            <td>${streak(r.foreign)}</td>
+            <td>${streak(r.trust)}</td>
             <td>${r.sar == null ? '-' : `<span style="color:${r.sar ? UP_COLOR : DOWN_COLOR}">${r.sar ? '多' : '空'}</span>`}</td>
             <td>${signed(r.bias20, 2)}</td>
             <td>${r.pos52 == null ? '-' : `${r.pos52.toFixed(0)}%`}</td>
@@ -1683,7 +1687,7 @@ function renderQuoteBar(daily, chip) {
             ${stat('52 週高', q.high52)}
             ${stat('52 週低', q.low52)}
             ${stat('距 52 週高', `${q.fromHigh52Pct.toFixed(2)}%`)}
-            ${foreignStat(calcForeignStreak(chip), daily, stat)}
+            ${foreignStat(calcInstiStreak(chip, 'foreign'), daily, stat)}
             ${valuationStats(calcValuation(chip), daily, stat)}
         </div>`;
 }
