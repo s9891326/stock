@@ -834,11 +834,92 @@
             opacity: 0.45;
         }
 
+        .backtest-table tr.preset {
+            cursor: pointer;
+        }
+
+        .backtest-table tr.preset:hover td {
+            background: var(--raised);
+        }
+
+        #backtest-conds,
+        #backtest-custom {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        #backtest-custom {
+            gap: 16px;
+        }
+
+        .cond-group {
+            flex-wrap: wrap;
+        }
+
+        .cond-group .indicator-label {
+            width: 64px;
+        }
+
+        .cond-group .indicator-chip {
+            --dot: var(--accent-soft);
+        }
+
+        .cond-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            font-size: 12px;
+            color: var(--text-2);
+        }
+
+        .cond-input {
+            height: 28px;
+            padding: 0 6px;
+            border: 1px solid var(--line-strong);
+            border-radius: 6px;
+            background: var(--raised);
+            color: var(--text);
+            font: inherit;
+            font-size: 12px;
+        }
+
+        input.cond-input {
+            width: 60px;
+        }
+
+        input.cond-input:invalid {
+            border-color: var(--up);
+        }
+
+        .backtest-hits {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .backtest-signals {
+            max-height: 420px;
+            overflow: auto;
+        }
+
+        .backtest-signals th {
+            position: sticky;
+            top: 0;
+            background: var(--surface);
+            cursor: default;
+        }
+
         .backtest-note {
             margin: 0;
             font-size: 12px;
             line-height: 1.6;
             color: var(--muted);
+        }
+
+        .backtest-warn {
+            color: #f59e0b;
         }
 
         /* 報告分頁：影片日報 / 週報提到這檔股票的摘要 */
@@ -1361,10 +1442,16 @@
                     <span class="indicator-label">持有天數</span>
                     <div class="sub-toggle" id="hold-toggle" aria-label="切換持有天數"></div>
                 </div>
+                <section class="backtest-section">
+                    <h2>自訂條件<span>選多個時須全部成立</span></h2>
+                    <div id="backtest-conds"></div>
+                </section>
+                <div id="backtest-custom"></div>
                 <div id="backtest-tables"></div>
                 <p class="backtest-note">
                     訊號在當日收盤後成立，隔日開盤價進場，持有 N 日後以收盤價出場；價格經除權息還原（含股利），報酬已扣手續費與證交稅。
                     籌碼訊號只有逐筆資料期間才有，請與同區塊的「基準」比較。筆數少於 30 的結果參考性低（灰字）。
+                    自訂條件連續多天成立時，每天各算一筆；價格為還原價，可能與當時成交價不同；盤中最後一根日 K 還沒收盤，「目前符合」只是暫時結果。
                 </p>
             </div>
             <div id="error-msg"></div>

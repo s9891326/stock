@@ -551,10 +551,39 @@ function switchView(view) {
     }
 }
 
-// 回測分頁：顯示 backtest.py 輸出的 data/backtest.json
+// 回測分頁：上半部自訂條件（瀏覽器即時計算，runBacktest），下半部固定策略（backtest.py 輸出的 data/backtest.json）
 let backtestData = null;
+let backtestStocks = [];  // 自訂條件用的個股日 K（已還原、含法人），與固定策略同一批股票
 let backtestHold = '1';
 const MIN_RELIABLE_COUNT = 30;
+const MAX_SIGNAL_ROWS = 200;
+const BT_CONDS_KEY = 'backtest_conds';
+// 固定策略對應的自訂條件，點固定策略那列即套用
+const BT_PRESETS = {
+    'SAR 翻多': { sarFlip: { n: 1 } },
+    'A 多頭排列': { bull: {} },
+    'B 量比 > 1.5': { turnoverRatio: { v: 1.5 } },
+    'C 大單淨買': { big: { v: 0 } },
+    'D 大戶大買': { big: { v: 20 } },
+    'A+C': { bull: {}, big: { v: 0 } },
+    'A+B+C': { bull: {}, turnoverRatio: { v: 1.5 }, big: { v: 0 } }
+};
+let backtestConds = loadBacktestConds();  // 已勾選的條件 {條件 key: {參數}}，存在這個瀏覽器
+
+function loadBacktestConds() {
+    try {
+        return JSON.parse(localStorage.getItem(BT_CONDS_KEY)) || {};
+    } catch (e) {
+        return {};
+    }
+}
+
+function setBacktestConds(conds) {
+    backtestConds = conds;
+    try {
+        localStorage.setItem(BT_CONDS_KEY, JSON.stringify(conds));
+    } catch (e) { /* 存不了就只在這次瀏覽有效 */ }
+}
 
 function loadBacktest() {
     const errorEl = document.getElementById('error-msg');
@@ -566,16 +595,162 @@ function loadBacktest() {
             return r.json();
         })
         .then((d) => {
-            backtestData = d;
-            if (!d.hold_days.map(String).includes(backtestHold)) backtestHold = String(d.hold_days[0]);
-            renderBacktest();
+            // 舊版 backtest.json 沒有 codes，只用自選股
+            const codes = d.codes || allCodes().filter((code) => !code.startsWith('00'));
+            return Promise.all(codes.map((code) => Promise.all([
+                fetch(getDataUrl(code, '1d'), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+                loadChip(code)
+            ]))).then((files) => {
+                if (currentView !== 'backtest') return;
+                backtestStocks = files.filter(([raw]) => raw && raw.date).map(([raw, chip]) => ({
+                    code: raw.code,
+                    name: raw.name || STOCK_NAMES[raw.code] || '',
+                    d: attachChip(adjustPrices(raw, EX_RIGHTS[raw.code] || []), chip)
+                }));
+                backtestData = d;
+                if (!d.hold_days.map(String).includes(backtestHold)) backtestHold = String(d.hold_days[0]);
+                renderBacktestConds();
+                renderBacktest();
+            });
         })
         .catch((err) => {
+            if (currentView !== 'backtest') return;
             document.getElementById('subtitle').innerText = '資料載入失敗';
             document.getElementById('backtest-tables').innerHTML = '';
             errorEl.innerText = `載入失敗：${err.message}`;
             errorEl.style.display = 'block';
         });
+}
+
+function renderBacktestConds() {
+    const input = (cond, p) => {
+        const value = backtestConds[cond.key][p.key];
+        const attrs = `data-cond="${cond.key}" data-param="${p.key}" aria-label="${cond.label}"`;
+        if (p.options) {
+            return `<select class="cond-input" ${attrs}>${p.options.map(([v, label]) =>
+                `<option value="${v}"${v === value ? ' selected' : ''}>${label}</option>`).join('')}</select>`;
+        }
+        const range = ['min', 'max', 'step'].filter((k) => p[k] != null).map((k) => `${k}="${p[k]}"`).join(' ');
+        return `<input class="cond-input" type="number" ${attrs} ${range} value="${value}">`;
+    };
+    const chip = (cond) => {
+        const on = !!backtestConds[cond.key];
+        const button = `<button class="indicator-chip${on ? ' active' : ''}" type="button" data-cond="${cond.key}" aria-pressed="${on}"${cond.title ? ` title="${cond.title}"` : ''}>${cond.label}</button>`;
+        if (!on || !cond.params) return button;
+        return `<span class="cond-item">${button}${cond.params.map((p) => input(cond, p)).join('')}${cond.unit || ''}</span>`;
+    };
+    const groups = [...new Set(BT_CONDS.map((cond) => cond.group))];
+    const el = document.getElementById('backtest-conds');
+    el.innerHTML = groups.map((g) => `
+        <div class="indicator-group cond-group">
+            <span class="indicator-label">${g}</span>
+            ${BT_CONDS.filter((cond) => cond.group === g).map(chip).join('')}
+        </div>`).join('');
+    el.querySelectorAll('button[data-cond]').forEach((button) => {
+        button.addEventListener('click', () => {
+            const { [button.dataset.cond]: current, ...rest } = backtestConds;
+            const cond = BT_CONDS.find((x) => x.key === button.dataset.cond);
+            setBacktestConds(current ? rest : { ...rest, [cond.key]: Object.fromEntries((cond.params || []).map((p) => [p.key, p.def])) });
+            renderBacktestConds();
+            renderBacktestCustom();
+        });
+    });
+    el.querySelectorAll('.cond-input').forEach((field) => {
+        field.addEventListener('input', () => {
+            const { cond: key, param } = field.dataset;
+            const p = BT_CONDS.find((x) => x.key === key).params.find((x) => x.key === param);
+            const value = p.options ? p.options.find(([v]) => String(v) === field.value)[0] : field.valueAsNumber;
+            if (!p.options && !field.checkValidity() || Number.isNaN(value)) return;  // 還沒輸入完或超出範圍，維持上一個值
+            setBacktestConds({ ...backtestConds, [key]: { ...backtestConds[key], [param]: value } });
+            renderBacktestCustom();
+        });
+    });
+}
+
+const btPct = (v) => `<span style="color:${v > 0 ? UP_COLOR : v < 0 ? DOWN_COLOR : '#ccc'}">${v > 0 ? '+' : ''}${v.toFixed(2)}%</span>`;
+
+function backtestRow(name, desc, r, attrs = '') {
+    const cls = [name === '基準' ? 'baseline' : '', r && r.count < MIN_RELIABLE_COUNT ? 'few' : '', attrs ? 'preset' : ''].join(' ').trim();
+    const cells = r
+        ? `<td>${r.count}</td><td>${r.win_rate.toFixed(1)}%</td><td>${btPct(r.avg)}</td><td>${btPct(r.median)}</td><td>${r.pf == null ? '∞' : r.pf.toFixed(2)}</td>`
+        : '<td colspan="5">無樣本</td>';
+    return `<tr class="${cls}"${attrs}><td>${name}</td><td>${desc}</td>${cells}</tr>`;
+}
+
+function backtestTable(rows) {
+    return `
+        <div class="backtest-table-wrap">
+            <table class="backtest-table">
+                <thead><tr><th>策略</th><th>條件</th><th>筆數</th><th>勝率</th><th>平均報酬</th><th>中位數</th><th>獲利因子</th></tr></thead>
+                <tbody>${rows}</tbody>
+            </table>
+        </div>`;
+}
+
+function renderBacktestCustom() {
+    const el = document.getElementById('backtest-custom');
+    const conds = BT_CONDS.filter((cond) => backtestConds[cond.key]).map((cond) => ({ cond, params: backtestConds[cond.key] }));
+    if (!conds.length) {
+        el.innerHTML = '<p class="backtest-note">點選上面的條件開始回測，選多個時須全部成立。也可以點下方的固定策略直接套用。</p>';
+        return;
+    }
+    const desc = conds.map(({ cond, params }) => [
+        cond.label,
+        ...(cond.params || []).map((p) => (p.options ? p.options.find(([v]) => v === params[p.key])[1] : params[p.key])),
+        cond.unit || ''
+    ].join(' ').trim()).join('、');
+    const { base, result, signals, noData } = runBacktest(backtestStocks, conds, Number(backtestHold));
+
+    // 目前符合：只看自選股，且資料要是最新一天（移出自選股的股票不再更新）
+    const watch = new Set(allCodes());
+    const lastDates = new Map(backtestStocks.filter((s) => watch.has(s.code)).map((s) => [s.code, s.d.date[s.d.date.length - 1]]));
+    const latest = [...lastDates.values()].sort().pop();
+    const fresh = [...lastDates.keys()].filter((code) => lastDates.get(code) === latest);
+    const hits = signals.filter((s) => s.isLast && fresh.includes(s.code));
+    const missing = noData.filter((code) => fresh.includes(code)).length;
+    const hitsHtml = hits.map((s) => `<button class="edit-button" type="button" data-code="${s.code}">${s.code} ${s.name}</button>`).join('')
+        || (missing < fresh.length ? '<span class="backtest-note">沒有符合的股票</span>' : '');
+    const missingHtml = missing ? `<span class="backtest-note">${missing} 檔當天資料還不齊，無法判斷（法人買賣超晚上才公布）</span>` : '';
+
+    const rows = [...signals].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(0, MAX_SIGNAL_ROWS);
+    const price = (v) => (v == null ? '-' : v.toFixed(2));
+    el.innerHTML = `
+        ${backtestTable(backtestRow('基準', '同一段期間，所有日子都進場', base) + backtestRow('自訂條件', desc, result))}
+        ${result && result.count < MIN_RELIABLE_COUNT ? `<p class="backtest-note backtest-warn">只有 ${result.count} 筆，少於 ${MIN_RELIABLE_COUNT} 筆，結果可能只是巧合。</p>` : ''}
+        <section class="backtest-section">
+            <h2>目前符合<span>自選股，${latest ? latest.replaceAll('-', '/') : '-'} 日 K</span></h2>
+            <div class="backtest-hits">${hitsHtml}${missingHtml}</div>
+        </section>
+        ${rows.length ? `
+        <section class="backtest-section">
+            <h2>歷史訊號<span>共 ${signals.length} 筆${signals.length > rows.length ? `，列出最近 ${rows.length} 筆` : ''}，點列看當時的 K 線</span></h2>
+            <div class="backtest-signals">
+                <table class="list-table">
+                    <thead><tr><th>股票</th><th>訊號日</th><th>進場價</th><th>出場日</th><th>出場價</th><th>報酬</th></tr></thead>
+                    <tbody>${rows.map((s) => `
+                        <tr data-code="${s.code}" data-date="${s.date}">
+                            <td><b>${s.code}</b> <span>${s.name}</span></td>
+                            <td>${s.date}</td><td>${price(s.entry)}</td>
+                            <td>${s.exitDate || '未到期'}</td><td>${price(s.exit)}</td>
+                            <td>${s.ret == null ? '-' : btPct(s.ret * 100)}</td>
+                        </tr>`).join('')}</tbody>
+                </table>
+            </div>
+        </section>` : ''}`;
+    el.querySelectorAll('[data-code]').forEach((item) => {
+        item.addEventListener('click', () => openDailyChart(item.dataset.code, item.dataset.date));
+    });
+}
+
+// 從回測開日 K；有 date 時把畫面縮放到那天前後（loadStockData 畫完圖後處理）
+let chartFocus = null;
+function openDailyChart(code, date) {
+    chartFocus = date ? { code, date } : null;
+    currentTimeframe = '1d';
+    updateTimeframeButtons();
+    switchView('kline');
+    if (code === currentStockCode) updateUrl();
+    else switchStock(code);
 }
 
 function renderBacktest() {
@@ -594,25 +769,24 @@ function renderBacktest() {
         });
     });
 
-    const pct = (v) => `<span style="color:${v > 0 ? UP_COLOR : v < 0 ? DOWN_COLOR : '#ccc'}">${v > 0 ? '+' : ''}${v.toFixed(2)}%</span>`;
-    const row = (s) => {
-        const r = s.results[backtestHold];
-        const cls = [s.name === '基準' ? 'baseline' : '', r && r.count < MIN_RELIABLE_COUNT ? 'few' : ''].join(' ').trim();
-        const cells = r
-            ? `<td>${r.count}</td><td>${r.win_rate.toFixed(1)}%</td><td>${pct(r.avg)}</td><td>${pct(r.median)}</td><td>${r.pf == null ? '∞' : r.pf.toFixed(2)}</td>`
-            : '<td colspan="5">無樣本</td>';
-        return `<tr class="${cls}"><td>${s.name}</td><td>${s.desc}</td>${cells}</tr>`;
-    };
-    document.getElementById('backtest-tables').innerHTML = d.periods.map((p) => `
+    renderBacktestCustom();
+
+    const row = (s) => backtestRow(s.name, s.desc, s.results[backtestHold],
+        BT_PRESETS[s.name] ? ` data-preset="${s.name}" title="點一下套用到自訂條件"` : '');
+    const tables = document.getElementById('backtest-tables');
+    tables.innerHTML = d.periods.map((p) => `
         <section class="backtest-section">
-            <h2>${p.label}<span>${p.samples} 個股票日</span></h2>
-            <div class="backtest-table-wrap">
-                <table class="backtest-table">
-                    <thead><tr><th>策略</th><th>條件</th><th>筆數</th><th>勝率</th><th>平均報酬</th><th>中位數</th><th>獲利因子</th></tr></thead>
-                    <tbody>${d.strategies.filter((s) => s.period === p.key).map(row).join('')}</tbody>
-                </table>
-            </div>
+            <h2>固定策略：${p.label}<span>${p.samples} 個股票日</span></h2>
+            ${backtestTable(d.strategies.filter((s) => s.period === p.key).map(row).join(''))}
         </section>`).join('');
+    tables.querySelectorAll('tr[data-preset]').forEach((tr) => {
+        tr.addEventListener('click', () => {
+            setBacktestConds(BT_PRESETS[tr.dataset.preset]);
+            renderBacktestConds();
+            renderBacktestCustom();
+            document.getElementById('backtest-view').scrollIntoView({ behavior: 'smooth' });
+        });
+    });
 }
 
 // 清單分頁：全部自選股的日 K 摘要，點欄位標題排序（再點一次反向），點列開啟該股 K 線
@@ -1373,6 +1547,11 @@ function loadStockData(silent = false) {
             if (zoom) {
                 myChart.dispatchAction({ type: 'dataZoom', start: zoom.start, end: zoom.end });
             }
+            if (chartFocus && chartFocus.code === data.code && data.timeframe === '1d' && !group) {
+                const at = data.date.indexOf(chartFocus.date);
+                myChart.dispatchAction({ type: 'dataZoom', startValue: Math.max(0, at - 40), endValue: Math.min(data.date.length - 1, at + 40) });
+            }
+            chartFocus = null;
         })
         .catch((err) => {
             if (silent || stale()) return; // 自動刷新失敗時保留現有圖表

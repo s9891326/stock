@@ -20,7 +20,7 @@ import pandas as pd
 
 sys.stdout.reconfigure(encoding="utf-8")
 
-HOLD_DAYS = [1, 3, 5]
+HOLD_DAYS = [1, 3, 5, 10, 20]
 VOL_RATIO_MIN = 1.5
 BIG_BUY_DIFF_PCT = 20  # 與 index.html 的 BIG_BUY_DIFF_PCT.daily 相同
 COST = 0.001425 * 2 + 0.003  # 買賣手續費 + 賣出證交稅（無折扣）
@@ -168,6 +168,7 @@ def main():
         json.dump({
             "updated_at": datetime.datetime.now(TW_TZ).strftime("%m/%d %H:%M"),
             "stocks": stocks,
+            "codes": sorted(all_df["code"].unique()),  # 網頁自訂條件回測用同一批股票
             "hold_days": HOLD_DAYS,
             "cost_pct": round(COST * 100, 3),
             "periods": [{"key": p, "label": PERIODS[p], "samples": samples[p]} for p in PERIODS],

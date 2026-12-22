@@ -313,3 +313,115 @@ function calcHolding(shares, cost, close, change, isEtf) {
         dayPnl: change == null ? null : shares * change
     };
 }
+
+// 自訂條件回測：每個條件的 test 回傳每根日 K 是否成立（true / false），資料不足以判斷時為 null
+// 價格須先經 adjustPrices 還原，法人欄位來自 attachChip；label 之後依序接 params 的輸入欄，最後是 unit
+const BT_WITHIN = { key: 'n', def: 1, options: [[1, '當天'], [3, '3 日內'], [5, '5 日內']] };
+const btGt = (a, b) => a - b > 1e-6;  // calcMA 滑動加總有浮點誤差，均線剛好相等時不能算「大於」
+const btAbove = (a, b) => a.map((v, i) => (v == null || b[i] == null ? null : btGt(v, b[i])));
+// 由不成立轉為成立的那根（交叉、翻多），並看最近 n 根內有沒有發生
+const btTurned = (state, n) => {
+    const turn = state.map((v, i) => (v == null || i === 0 || state[i - 1] == null ? null : v && !state[i - 1]));
+    return turn.map((v, i) => (v == null ? null : turn.slice(Math.max(0, i - n + 1), i + 1).some(Boolean)));
+};
+// 今日 ÷ 前 5 日平均（不含今日）
+const btRatio5 = (arr) => arr.map((v, i) => {
+    const prev = arr.slice(Math.max(0, i - 5), i);
+    if (v == null || prev.length < 5 || prev.some((p) => p == null)) return null;
+    return v / (prev.reduce((s, p) => s + p, 0) / 5);
+});
+const btOver = (arr, min) => arr.map((v) => (v == null ? null : v > min));
+// 最近 n 日都是買超
+const btStreak = (arr, n) => (arr || []).map((_, i) => {
+    const w = arr.slice(Math.max(0, i - n + 1), i + 1);
+    return w.length < n || w.some((v) => v == null) ? null : w.every((v) => v > 0);
+});
+const btSarUp = (d) => calcParabolicSar(d.high, d.low).map((s) => (s ? s.up : null));
+
+const BT_CONDS = [
+    ...[5, 10, 20, 60].map((n) => ({ key: `ma${n}`, group: '均線', label: `收盤 > MA${n}`, test: (d) => btAbove(d.close, calcMA(d.close, n)) })),
+    {
+        key: 'bull', group: '均線', label: '多頭排列', title: 'MA5 > MA10 > MA20 且收盤 > MA5',
+        test: (d) => {
+            const [m5, m10, m20] = [5, 10, 20].map((n) => calcMA(d.close, n));
+            return m20.map((v, i) => (v == null ? null : btGt(m5[i], m10[i]) && btGt(m10[i], v) && btGt(d.close[i], m5[i])));
+        }
+    },
+    { key: 'bollUp', group: '均線', label: '收盤 > 布林上軌', test: (d) => btAbove(d.close, calcBollinger(d.close).upper) },
+    { key: 'bollLow', group: '均線', label: '收盤 < 布林下軌', test: (d) => btAbove(calcBollinger(d.close).lower, d.close) },
+    {
+        key: 'rsi', group: '指標', label: 'RSI',
+        params: [
+            { key: 'n', def: 6, options: [[6, '6 日'], [12, '12 日'], [14, '14 日']] },
+            { key: 'op', def: '>', options: [['>', '>'], ['<', '<']] },
+            { key: 'v', def: 80, min: 0, max: 100, step: 5 }
+        ],
+        test: (d, p) => calcRSI(d.close, p.n).map((v) => (v == null ? null : p.op === '>' ? v > p.v : v < p.v))
+    },
+    { key: 'kdGold', group: '指標', label: 'KD 黃金交叉', title: 'KD(9,3,3)：K 由下往上穿過 D', params: [BT_WITHIN], test: (d, p) => { const { K, D } = calcKD(d.high, d.low, d.close); return btTurned(btAbove(K, D), p.n); } },
+    { key: 'macdGold', group: '指標', label: 'MACD 黃金交叉', title: 'MACD(12,26,9)：DIF 由下往上穿過 DEA', params: [BT_WITHIN], test: (d, p) => { const { dif, dea } = calcMACD(d.close); return btTurned(btAbove(dif, dea), p.n); } },
+    { key: 'sarFlip', group: '指標', label: 'SAR 翻多', params: [BT_WITHIN], test: (d, p) => btTurned(btSarUp(d), p.n) },
+    { key: 'sarUp', group: '指標', label: 'SAR 多頭中', test: (d) => btSarUp(d) },
+    { key: 'volRatio', group: '量與籌碼', label: '量比 >', title: '成交量 ÷ 前 5 日均量', params: [{ key: 'v', def: 1.5, min: 0, step: 0.1 }], test: (d, p) => btOver(btRatio5(d.volume), p.v) },
+    { key: 'foreign', group: '量與籌碼', label: '外資連買 ≥', unit: '日', params: [{ key: 'n', def: 3, min: 1, step: 1 }], test: (d, p) => btStreak(d.foreign, p.n) },
+    { key: 'trust', group: '量與籌碼', label: '投信連買 ≥', unit: '日', params: [{ key: 'n', def: 3, min: 1, step: 1 }], test: (d, p) => btStreak(d.trust, p.n) },
+    // 以下只有逐筆資料期間（近 60 天）才有；大戶差比也要求前 5 日有資料，期間才與 backtest.py 的籌碼訊號相同
+    { key: 'turnoverRatio', group: '量與籌碼', label: '主動單量比 >', title: '主動單成交額 ÷ 前 5 日平均，只有近兩個月資料', params: [{ key: 'v', def: 1.5, min: 0, step: 0.1 }], test: (d, p) => btOver(btRatio5(d.turnover), p.v) },
+    {
+        key: 'big', group: '量與籌碼', label: '大戶差比 >', unit: '%', title: '（大戶買 − 大戶賣）÷ 主動單成交額，只有近兩個月資料',
+        params: [{ key: 'v', def: 20, min: -100, max: 100, step: 5 }],
+        test: (d, p) => btRatio5(d.turnover).map((r, i) => (r == null || !d.turnover[i] ? null : ((d.big_buy[i] - d.big_sell[i]) / d.turnover[i]) * 100 > p.v))
+    }
+];
+
+function summarizeReturns(rets) {
+    if (!rets.length) return null;
+    const sorted = [...rets].sort((a, b) => a - b);
+    const n = sorted.length;
+    const sum = (arr) => arr.reduce((s, v) => s + v, 0);
+    const wins = sorted.filter((v) => v > 0);
+    const loss = -sum(sorted.filter((v) => v <= 0));
+    return {
+        count: n,
+        win_rate: (wins.length / n) * 100,
+        avg: (sum(sorted) / n) * 100,
+        median: ((sorted[(n - 1) >> 1] + sorted[n >> 1]) / 2) * 100,
+        pf: loss > 0 ? sum(wins) / loss : null
+    };
+}
+
+// 規則與 backtest.py 相同：第 i 根收盤後全部條件成立，下一根開盤進場，持有 hold 日後收盤出場，扣手續費與證交稅
+// 基準是同一批股票、所有條件都有資料可判斷的日子全部進場，與訊號同期間比較
+// stocks 為 [{code, name, d（還原後日 K）}]，conds 為 [{cond, params}]；最後一根還沒出場的訊號 ret 為 null
+const BT_COST = TRADE_FEE_RATE * 2 + 0.003;
+function runBacktest(stocks, conds, hold) {
+    const base = [];
+    const signals = [];
+    const noData = [];  // 最新一根缺資料、無法判斷的股票（如法人買賣超晚上才公布）
+    stocks.forEach(({ code, name, d }) => {
+        const n = d.close.length;
+        const ma20 = calcMA(d.close, 20);
+        const checks = conds.map(({ cond, params }) => cond.test(d, params));
+        for (let i = 0; i < n; i++) {
+            if (ma20[i] == null || checks.some((c) => c[i] == null)) {
+                if (i === n - 1) noData.push(code);
+                continue;
+            }
+            const done = i + hold < n;
+            const ret = done ? d.close[i + hold] / d.open[i + 1] - 1 - BT_COST : null;
+            if (done) base.push(ret);
+            if (!checks.every((c) => c[i])) continue;
+            signals.push({
+                code, name, date: d.date[i], isLast: i === n - 1, ret,
+                entry: i + 1 < n ? d.open[i + 1] : null,
+                exitDate: done ? d.date[i + hold] : null,
+                exit: done ? d.close[i + hold] : null
+            });
+        }
+    });
+    return {
+        base: summarizeReturns(base),
+        result: summarizeReturns(signals.filter((s) => s.ret != null).map((s) => s.ret)),
+        signals, noData
+    };
+}
