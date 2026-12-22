@@ -1620,15 +1620,17 @@ function buildSignalMarks(data, signals) {
     const marks = [];
     signals.forEach((s, i) => {
         const x = i;  // 用索引定位：歷史超過一年時 MM/DD 標籤會重複
+        // 白邊讓箭頭跟同色的 SAR 點、K 棒分得開
+        const flipStyle = (color) => ({ color, borderColor: '#fff', borderWidth: 1.5 });
         if (s.flip === 'up') {
-            marks.push({ coord: [x, data.low[i]], symbol: 'arrow', symbolSize: 10, symbolOffset: [0, 14], itemStyle: { color: UP_COLOR } });
+            marks.push({ coord: [x, data.low[i]], symbol: 'arrow', symbolSize: 18, symbolOffset: [0, 22], itemStyle: flipStyle(UP_COLOR) });
         } else if (s.flip === 'down') {
-            marks.push({ coord: [x, data.high[i]], symbol: 'arrow', symbolRotate: 180, symbolSize: 10, symbolOffset: [0, -14], itemStyle: { color: DOWN_COLOR } });
+            marks.push({ coord: [x, data.high[i]], symbol: 'arrow', symbolRotate: 180, symbolSize: 18, symbolOffset: [0, -22], itemStyle: flipStyle(DOWN_COLOR) });
         }
         if (s.bigBuy) {
             marks.push({
                 coord: [x, data.high[i]], symbol: 'pin', symbolSize: 22,
-                symbolOffset: [0, s.flip === 'down' ? -34 : -16],
+                symbolOffset: [0, s.flip === 'down' ? -46 : -16],
                 label: { show: true, formatter: '大', fontSize: 10, color: '#12121a' },
                 itemStyle: { color: SIGNAL_COLOR }
             });
@@ -1956,6 +1958,7 @@ function renderProfessionalChart(data, timeframeLabel) {
     };
 
     const option = {
+        animation: false,
         backgroundColor: '#12121a',
         tooltip: {
             trigger: 'axis',
