@@ -552,6 +552,9 @@ function switchView(view) {
 }
 
 // 回測分頁：上半部自訂條件（瀏覽器即時計算，runBacktest），下半部固定策略（backtest.py 輸出的 data/backtest.json）
+// 資料範圍：watch 追蹤股約一年（含籌碼）；long 2022 年起約 200 檔（只有價量，fetch_history.py 產生，點選時才下載）
+let backtestScope = 'watch';
+const backtestSets = {};  // {watch / long: {data, stocks}}
 let backtestData = null;
 let backtestStocks = [];  // 自訂條件用的個股日 K（已還原、含法人），與固定策略同一批股票
 let backtestHold = '1';
@@ -602,15 +605,13 @@ function loadBacktest() {
                 loadChip(code)
             ]))).then((files) => {
                 if (currentView !== 'backtest') return;
-                backtestStocks = files.filter(([raw]) => raw && raw.date).map(([raw, chip]) => ({
+                const stocks = files.filter(([raw]) => raw && raw.date).map(([raw, chip]) => ({
                     code: raw.code,
                     name: raw.name || STOCK_NAMES[raw.code] || '',
                     d: attachChip(adjustPrices(raw, EX_RIGHTS[raw.code] || []), chip)
                 }));
-                backtestData = d;
-                if (!d.hold_days.map(String).includes(backtestHold)) backtestHold = String(d.hold_days[0]);
-                renderBacktestConds();
-                renderBacktest();
+                backtestSets.watch = { data: d, stocks };
+                return applyBacktestScope();
             });
         })
         .catch((err) => {
@@ -621,6 +622,57 @@ function loadBacktest() {
             errorEl.style.display = 'block';
         });
 }
+
+function loadBacktestLong() {
+    const get = (path) => fetch(path, { cache: 'no-cache' }).then((r) => {
+        if (!r.ok) throw new Error(`找不到 ${path}`);
+        return r.json();
+    });
+    return Promise.all([get('./data/backtest_long.json'), get('./data/history.json')]).then(([data, h]) => ({
+        data,
+        stocks: h.stocks.map((s) => {
+            const at = s.close.flatMap((v, i) => (v == null ? [] : [i]));  // 略過停牌、下市後沒有成交的日子
+            const pick = (arr) => at.map((i) => arr[i]);
+            const d = { date: pick(h.dates), turnover: at.map(() => null) };
+            ['open', 'high', 'low', 'close', 'volume'].forEach((k) => { d[k] = pick(s[k]); });
+            return { code: s.code, name: s.name, d };
+        })
+    }));
+}
+
+// 套用資料範圍並重畫；長期資料第一次選到才下載
+async function applyBacktestScope() {
+    const scope = backtestScope;
+    document.querySelectorAll('#scope-toggle .sub-button').forEach((button) => {
+        button.classList.toggle('active', button.dataset.scope === scope);
+    });
+    if (scope === 'long' && !backtestSets.long) {
+        document.getElementById('subtitle').innerText = '載入長期資料中...';
+        backtestSets.long = await loadBacktestLong();
+        if (currentView !== 'backtest' || backtestScope !== scope) return;
+    }
+    backtestData = backtestSets[scope].data;
+    backtestStocks = backtestSets[scope].stocks;
+    if (!backtestData.hold_days.map(String).includes(backtestHold)) backtestHold = String(backtestData.hold_days[0]);
+    renderBacktestConds();
+    renderBacktest();
+}
+
+document.querySelectorAll('#scope-toggle .sub-button').forEach((button) => {
+    button.addEventListener('click', () => {
+        if (!backtestSets.watch) return;  // 還在載入
+        backtestScope = button.dataset.scope;
+        const errorEl = document.getElementById('error-msg');
+        errorEl.style.display = 'none';
+        applyBacktestScope().catch((err) => {
+            if (currentView !== 'backtest') return;
+            backtestScope = 'watch';
+            applyBacktestScope();
+            errorEl.innerText = `長期資料載入失敗：${err.message}`;
+            errorEl.style.display = 'block';
+        });
+    });
+});
 
 function renderBacktestConds() {
     const input = (cond, p) => {
@@ -714,13 +766,20 @@ function renderBacktestCustom() {
     ].join(' ').trim()).join('、');
     const { base, result, signals, noData, split } = runBacktest(backtestStocks, conds, Number(backtestHold));
 
-    // 目前符合：只看自選股，且資料要是最新一天（移出自選股的股票不再更新）
+    const isLong = backtestScope === 'long';
+    if (isLong && !base) {
+        el.innerHTML = '<p class="backtest-note">這個資料範圍沒有所選條件需要的資料；法人與大戶條件請改用「追蹤股」。</p>';
+        return;
+    }
+
+    // 目前符合：只看自選股（長期資料不是每天更新，一律用追蹤股的日 K 判斷），且資料要是最新一天（移出自選股的股票不再更新）
+    const current = isLong ? runBacktest(backtestSets.watch.stocks, conds, Number(backtestHold)) : { signals, noData };
     const watch = new Set(allCodes());
-    const lastDates = new Map(backtestStocks.filter((s) => watch.has(s.code)).map((s) => [s.code, s.d.date[s.d.date.length - 1]]));
+    const lastDates = new Map(backtestSets.watch.stocks.filter((s) => watch.has(s.code)).map((s) => [s.code, s.d.date[s.d.date.length - 1]]));
     const latest = [...lastDates.values()].sort().pop();
     const fresh = [...lastDates.keys()].filter((code) => lastDates.get(code) === latest);
-    const hits = signals.filter((s) => s.isLast && fresh.includes(s.code));
-    const missing = noData.filter((code) => fresh.includes(code)).length;
+    const hits = current.signals.filter((s) => s.isLast && fresh.includes(s.code));
+    const missing = current.noData.filter((code) => fresh.includes(code)).length;
     const hitsHtml = hits.map((s) => `<button class="edit-button" type="button" data-code="${s.code}">${s.code} ${s.name}</button>`).join('')
         || (missing < fresh.length ? '<span class="backtest-note">沒有符合的股票</span>' : '');
     const missingHtml = missing ? `<span class="backtest-note">${missing} 檔當天資料還不齊，無法判斷（法人買賣超晚上才公布）</span>` : '';
@@ -736,12 +795,12 @@ function renderBacktestCustom() {
         </section>
         ${rows.length ? `
         <section class="backtest-section">
-            <h2>歷史訊號<span>共 ${signals.length} 筆${signals.length > rows.length ? `，列出最近 ${rows.length} 筆` : ''}，點列看當時的 K 線</span></h2>
+            <h2>歷史訊號<span>共 ${signals.length} 筆${signals.length > rows.length ? `，列出最近 ${rows.length} 筆` : ''}${isLong ? '' : '，點列看當時的 K 線'}</span></h2>
             <div class="backtest-signals">
                 <table class="list-table">
                     <thead><tr><th>股票</th><th>訊號日</th><th>進場價</th><th>出場日</th><th>出場價</th><th>報酬</th></tr></thead>
                     <tbody>${rows.map((s) => `
-                        <tr data-code="${s.code}" data-date="${s.date}">
+                        <tr${isLong ? ' style="cursor:default"' : ` data-code="${s.code}" data-date="${s.date}"`}>
                             <td><b>${s.code}</b> <span>${s.name}</span></td>
                             <td>${s.date}</td><td>${price(s.entry)}</td>
                             <td>${s.exitDate || '未到期'}</td><td>${price(s.exit)}</td>
@@ -769,7 +828,7 @@ function openDailyChart(code, date) {
 function renderBacktest() {
     const d = backtestData;
     document.getElementById('subtitle').innerText =
-        `個股 ${d.stocks} 檔（不含 ETF）| 已扣成本 ${d.cost_pct}% | 更新：${d.updated_at}`;
+        `個股 ${d.stocks} 檔（不含 ETF）${d.range ? `| ${d.range.join(' ~ ').replaceAll('-', '/')} ` : ''}| 已扣成本 ${d.cost_pct}% | 更新：${d.updated_at}`;
 
     const holdToggle = document.getElementById('hold-toggle');
     holdToggle.innerHTML = d.hold_days.map((n) =>

@@ -322,3 +322,6 @@ video_notes/transcripts/
 video_notes/summaries/
 video_notes/reports/
 video_notes/logs/
+
+# 長期回測的原始行情快取（fetch_history.py），可重抓
+history_cache/

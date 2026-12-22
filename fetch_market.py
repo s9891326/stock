@@ -23,9 +23,9 @@ MAX_FAILS = 3  # 同一資料集連續失敗幾個日期就停止，網站掛掉
 CHIP_DIR = "data/chip"
 
 
-def get_json(url, params):
+def get_json(url, params, interval=REQUEST_INTERVAL):
     for attempt in range(RETRIES):
-        time.sleep(REQUEST_INTERVAL * (attempt + 1))
+        time.sleep(interval * (attempt + 1))
         try:
             r = requests.get(url, params=params, timeout=30)
             r.raise_for_status()

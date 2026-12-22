@@ -11,6 +11,8 @@
 - 同日對照 = 訊號報酬 − 同一天買進該期間全部股票的平均報酬，看訊號是否只是跟著行情漲跌。
 - 前後期以期間內交易日的中點分界（依訊號日），看訊號是否只在某段行情有效。
 - 結果輸出 data/backtest.json，供網頁「回測」分頁使用。
+- --long：改用 data/history.json（fetch_history.py，2022 年起約 200 檔，已還原）回測價格訊號，
+  輸出 data/backtest_long.json；只在本機手動執行。
 """
 import datetime
 import glob
@@ -27,6 +29,8 @@ VOL_RATIO_MIN = 1.5
 BIG_BUY_DIFF_PCT = 20  # 與 index.html 的 BIG_BUY_DIFF_PCT.daily 相同
 COST = 0.001425 * 2 + 0.003  # 買賣手續費 + 賣出證交稅（無折扣）
 OUTPUT = "data/backtest.json"
+HISTORY = "data/history.json"
+OUTPUT_LONG = "data/backtest_long.json"
 EX_RIGHTS = "data/ex_rights.json"
 PRICE_COLS = ["open", "high", "low", "close"]
 TW_TZ = datetime.timezone(datetime.timedelta(hours=8))
@@ -94,11 +98,30 @@ def load_stock(path, ex_rights):
         for ex_date, factor in events:
             df.loc[df["date"] < ex_date, PRICE_COLS] *= factor
         df[PRICE_COLS] = df[PRICE_COLS].round(2)
+    return add_signals(df)
+
+
+def load_history():
+    with open(HISTORY, encoding="utf-8") as f:
+        d = json.load(f)
+    frames = []
+    for s in d["stocks"]:
+        df = pd.DataFrame({k: s[k] for k in PRICE_COLS}, dtype=float)
+        df["date"] = d["dates"]
+        df = df.dropna(subset=PRICE_COLS).reset_index(drop=True)  # 停牌、下市後沒有成交的日子
+        df["code"] = s["code"]
+        df[["big_buy", "big_sell", "turnover"]] = float("nan")
+        frames.append(add_signals(df))
+    return frames
+
+
+def add_signals(df):
     ma5, ma10, ma20 = (df["close"].rolling(n).mean() for n in (5, 10, 20))
     prev_turnover = df["turnover"].shift(1).rolling(5).mean()
     df["price_ok"] = ma20.notna()
     df["chip_ok"] = df["price_ok"] & df["turnover"].notna() & prev_turnover.notna()
-    df["bull"] = (ma5 > ma10) & (ma10 > ma20) & (df["close"] > ma5)
+    eps = 1e-6  # 滑動平均有浮點誤差，均線剛好相等時不能算「大於」（與網頁 btGt 相同）
+    df["bull"] = (ma5 - ma10 > eps) & (ma10 - ma20 > eps) & (df["close"] - ma5 > eps)
     trend = pd.Series(sar_trend(df["high"].tolist(), df["low"].tolist()))
     df["sar_flip"] = (trend == True) & (trend.shift(1) == False)  # noqa: E712
     df["vol_ok"] = df["turnover"] / prev_turnover > VOL_RATIO_MIN
@@ -139,22 +162,25 @@ def strategy_mask(df, period, cond):
     return mask
 
 
-def main():
+def load_watched():
     with open(EX_RIGHTS, encoding="utf-8") as f:
         ex_rights = json.load(f)["events"]
-    frames = []
-    for p in sorted(glob.glob("data/1d/*.json")):
-        df = load_stock(p, ex_rights)
-        if df is None or df["code"].iloc[0].startswith("00"):  # 排除舊格式與 ETF
-            continue
-        frames.append(df[df["price_ok"]])
-    all_df = pd.concat(frames, ignore_index=True)
+    frames = [load_stock(p, ex_rights) for p in sorted(glob.glob("data/1d/*.json"))]
+    return [df for df in frames if df is not None and not df["code"].iloc[0].startswith("00")]  # 排除舊格式與 ETF
+
+
+def main():
+    long = "--long" in sys.argv
+    frames = load_history() if long else load_watched()
+    periods = ["price"] if long else list(PERIODS)  # 長期資料沒有大戶欄位
+    output = OUTPUT_LONG if long else OUTPUT
+    all_df = pd.concat([df[df["price_ok"]] for df in frames], ignore_index=True)
     stocks = all_df["code"].nunique()
-    samples = {p: int(all_df[f"{p}_ok"].sum()) for p in PERIODS}
-    print(f"個股 {stocks} 檔，" + "、".join(f"{PERIODS[p]} {samples[p]} 個股票日" for p in PERIODS) + "\n")
+    samples = {p: int(all_df[f"{p}_ok"].sum()) for p in periods}
+    print(f"個股 {stocks} 檔，" + "、".join(f"{PERIODS[p]} {samples[p]} 個股票日" for p in periods) + "\n")
 
     splits = {}
-    for p in PERIODS:
+    for p in periods:
         pool = all_df[all_df[f"{p}_ok"]]
         dates = sorted(pool["date"].unique())
         splits[p] = dates[len(dates) // 2]
@@ -163,6 +189,8 @@ def main():
 
     results = []
     for name, period, desc, cond in STRATEGIES:
+        if period not in periods:
+            continue
         mask = strategy_mask(all_df, period, cond)
         results.append({
             "name": name,
@@ -180,17 +208,18 @@ def main():
         print(pd.DataFrame(rows).T[list(labels)].rename(columns=labels).to_string())
         print()
 
-    with open(OUTPUT, "w", encoding="utf-8") as f:
+    with open(output, "w", encoding="utf-8") as f:
         json.dump({
             "updated_at": datetime.datetime.now(TW_TZ).strftime("%m/%d %H:%M"),
             "stocks": stocks,
+            "range": [all_df["date"].min(), all_df["date"].max()],
             "codes": sorted(all_df["code"].unique()),  # 網頁自訂條件回測用同一批股票
             "hold_days": HOLD_DAYS,
             "cost_pct": round(COST * 100, 3),
-            "periods": [{"key": p, "label": PERIODS[p], "samples": samples[p], "split": splits[p]} for p in PERIODS],
+            "periods": [{"key": p, "label": PERIODS[p], "samples": samples[p], "split": splits[p]} for p in periods],
             "strategies": results,
         }, f, ensure_ascii=False)
-    print(f"已輸出 {OUTPUT}")
+    print(f"已輸出 {output}")
 
 
 if __name__ == "__main__":
