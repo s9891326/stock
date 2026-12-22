@@ -374,29 +374,36 @@ const BT_CONDS = [
     }
 ];
 
-function summarizeReturns(rets) {
-    if (!rets.length) return null;
-    const sorted = [...rets].sort((a, b) => a - b);
+// trades 為 [{date, ret, excess}]；halves 為 split 之前 / 當天起的結果，欄位與 backtest.py 的 summarize 相同
+function summarizeReturns(trades, split) {
+    if (!trades.length) return null;
+    const sorted = trades.map((t) => t.ret).sort((a, b) => a - b);
     const n = sorted.length;
     const sum = (arr) => arr.reduce((s, v) => s + v, 0);
     const wins = sorted.filter((v) => v > 0);
     const loss = -sum(sorted.filter((v) => v <= 0));
+    const avg = (arr, key) => (sum(arr.map((t) => t[key])) / arr.length) * 100;
     return {
         count: n,
         win_rate: (wins.length / n) * 100,
         avg: (sum(sorted) / n) * 100,
         median: ((sorted[(n - 1) >> 1] + sorted[n >> 1]) / 2) * 100,
-        pf: loss > 0 ? sum(wins) / loss : null
+        pf: loss > 0 ? sum(wins) / loss : null,
+        excess: avg(trades, 'excess'),
+        halves: [trades.filter((t) => t.date < split), trades.filter((t) => t.date >= split)]
+            .map((h) => (h.length ? { count: h.length, avg: avg(h, 'ret'), excess: avg(h, 'excess') } : null))
     };
 }
 
 // 規則與 backtest.py 相同：第 i 根收盤後全部條件成立，下一根開盤進場，持有 hold 日後收盤出場，扣手續費與證交稅
 // 基準是同一批股票、所有條件都有資料可判斷的日子全部進場，與訊號同期間比較
+// 同日對照（excess）= 報酬 − 同一天基準的平均報酬；前後期以基準交易日的中點（split）分界
 // stocks 為 [{code, name, d（還原後日 K）}]，conds 為 [{cond, params}]；最後一根還沒出場的訊號 ret 為 null
 const BT_COST = TRADE_FEE_RATE * 2 + 0.003;
 function runBacktest(stocks, conds, hold) {
     const base = [];
     const signals = [];
+    const byDate = new Map();  // 日期 → 當天基準的報酬
     const noData = [];  // 最新一根缺資料、無法判斷的股票（如法人買賣超晚上才公布）
     stocks.forEach(({ code, name, d }) => {
         const n = d.close.length;
@@ -409,7 +416,11 @@ function runBacktest(stocks, conds, hold) {
             }
             const done = i + hold < n;
             const ret = done ? d.close[i + hold] / d.open[i + 1] - 1 - BT_COST : null;
-            if (done) base.push(ret);
+            if (!byDate.has(d.date[i])) byDate.set(d.date[i], []);
+            if (done) {
+                base.push({ date: d.date[i], ret });
+                byDate.get(d.date[i]).push(ret);
+            }
             if (!checks.every((c) => c[i])) continue;
             signals.push({
                 code, name, date: d.date[i], isLast: i === n - 1, ret,
@@ -419,9 +430,13 @@ function runBacktest(stocks, conds, hold) {
             });
         }
     });
+    const dates = [...byDate.keys()].sort();
+    const split = dates[dates.length >> 1];
+    const dayAvg = new Map([...byDate].map(([date, rets]) => [date, rets.reduce((s, v) => s + v, 0) / rets.length]));
+    const withExcess = (t) => ({ ...t, excess: t.ret - dayAvg.get(t.date) });
     return {
-        base: summarizeReturns(base),
-        result: summarizeReturns(signals.filter((s) => s.ret != null).map((s) => s.ret)),
-        signals, noData
+        base: summarizeReturns(base.map(withExcess), split),
+        result: summarizeReturns(signals.filter((s) => s.ret != null).map(withExcess), split),
+        signals, noData, split
     };
 }

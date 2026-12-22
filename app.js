@@ -669,19 +669,32 @@ function renderBacktestConds() {
 
 const btPct = (v) => `<span style="color:${v > 0 ? UP_COLOR : v < 0 ? DOWN_COLOR : '#ccc'}">${v > 0 ? '+' : ''}${v.toFixed(2)}%</span>`;
 
+// 前 / 後半期：平均報酬，下方小字為同日對照（基準的對照必為 0，不顯示）
+function backtestHalf(h, isBase) {
+    if (!h) return '<td>-</td>';
+    const excess = isBase ? '' : `<small>對照 ${btPct(h.excess)}</small>`;
+    return `<td${h.count < MIN_RELIABLE_COUNT ? ' class="few"' : ''} title="${h.count} 筆">${btPct(h.avg)}${excess}</td>`;
+}
+
 function backtestRow(name, desc, r, attrs = '') {
-    const cls = [name === '基準' ? 'baseline' : '', r && r.count < MIN_RELIABLE_COUNT ? 'few' : '', attrs ? 'preset' : ''].join(' ').trim();
+    const isBase = name === '基準';
+    const cls = [isBase ? 'baseline' : '', r && r.count < MIN_RELIABLE_COUNT ? 'few' : '', attrs ? 'preset' : ''].join(' ').trim();
+    // 舊版 backtest.json 沒有 excess、halves
     const cells = r
         ? `<td>${r.count}</td><td>${r.win_rate.toFixed(1)}%</td><td>${btPct(r.avg)}</td><td>${btPct(r.median)}</td><td>${r.pf == null ? '∞' : r.pf.toFixed(2)}</td>`
-        : '<td colspan="5">無樣本</td>';
+            + `<td>${isBase || r.excess == null ? '-' : btPct(r.excess)}</td>`
+            + (r.halves || [null, null]).map((h) => backtestHalf(h, isBase)).join('')
+        : '<td colspan="8">無樣本</td>';
     return `<tr class="${cls}"${attrs}><td>${name}</td><td>${desc}</td>${cells}</tr>`;
 }
+
+const btSplitText = (split) => `後半期從 ${split.replaceAll('-', '/')} 起`;
 
 function backtestTable(rows) {
     return `
         <div class="backtest-table-wrap">
             <table class="backtest-table">
-                <thead><tr><th>策略</th><th>條件</th><th>筆數</th><th>勝率</th><th>平均報酬</th><th>中位數</th><th>獲利因子</th></tr></thead>
+                <thead><tr><th>策略</th><th>條件</th><th>筆數</th><th>勝率</th><th>平均報酬</th><th>中位數</th><th>獲利因子</th><th>同日對照</th><th class="half">前半期</th><th class="half">後半期</th></tr></thead>
                 <tbody>${rows}</tbody>
             </table>
         </div>`;
@@ -699,7 +712,7 @@ function renderBacktestCustom() {
         ...(cond.params || []).map((p) => (p.options ? p.options.find(([v]) => v === params[p.key])[1] : params[p.key])),
         cond.unit || ''
     ].join(' ').trim()).join('、');
-    const { base, result, signals, noData } = runBacktest(backtestStocks, conds, Number(backtestHold));
+    const { base, result, signals, noData, split } = runBacktest(backtestStocks, conds, Number(backtestHold));
 
     // 目前符合：只看自選股，且資料要是最新一天（移出自選股的股票不再更新）
     const watch = new Set(allCodes());
@@ -715,7 +728,7 @@ function renderBacktestCustom() {
     const rows = [...signals].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(0, MAX_SIGNAL_ROWS);
     const price = (v) => (v == null ? '-' : v.toFixed(2));
     el.innerHTML = `
-        ${backtestTable(backtestRow('基準', '同一段期間，所有日子都進場', base) + backtestRow('自訂條件', desc, result))}
+        ${backtestTable(backtestRow('基準', `同一段期間，所有日子都進場${split ? `（${btSplitText(split)}）` : ''}`, base) + backtestRow('自訂條件', desc, result))}
         ${result && result.count < MIN_RELIABLE_COUNT ? `<p class="backtest-note backtest-warn">只有 ${result.count} 筆，少於 ${MIN_RELIABLE_COUNT} 筆，結果可能只是巧合。</p>` : ''}
         <section class="backtest-section">
             <h2>目前符合<span>自選股，${latest ? latest.replaceAll('-', '/') : '-'} 日 K</span></h2>
@@ -776,7 +789,7 @@ function renderBacktest() {
     const tables = document.getElementById('backtest-tables');
     tables.innerHTML = d.periods.map((p) => `
         <section class="backtest-section">
-            <h2>固定策略：${p.label}<span>${p.samples} 個股票日</span></h2>
+            <h2>固定策略：${p.label}<span>${p.samples} 個股票日${p.split ? `，${btSplitText(p.split)}` : ''}</span></h2>
             ${backtestTable(d.strategies.filter((s) => s.period === p.key).map(row).join(''))}
         </section>`).join('');
     tables.querySelectorAll('tr[data-preset]').forEach((tr) => {

@@ -8,6 +8,8 @@
 - SAR(0.02, 0.2) 與網頁 calcParabolicSar 相同。
 - 價格經除權息還原（data/ex_rights.json，與網頁「還原」相同），報酬含股利。
 - 報酬已扣除手續費與證交稅。
+- 同日對照 = 訊號報酬 − 同一天買進該期間全部股票的平均報酬，看訊號是否只是跟著行情漲跌。
+- 前後期以期間內交易日的中點分界（依訊號日），看訊號是否只在某段行情有效。
 - 結果輸出 data/backtest.json，供網頁「回測」分頁使用。
 """
 import datetime
@@ -80,20 +82,18 @@ def load_stock(path, ex_rights):
     with open(path, encoding="utf-8") as f:
         d = json.load(f)
     cols = PRICE_COLS + ["big_buy", "big_sell", "turnover"]
-    if any(k not in d for k in cols):  # 舊格式檔無大單金額欄位
+    if any(k not in d for k in cols + ["date"]):  # 舊格式檔無大單金額或日期欄位
         return None
     # 早於逐筆資料期間的日 K 大戶欄位為 null，轉成 NaN 後條件自然不成立
     df = pd.DataFrame({k: pd.to_numeric(pd.Series(d[k]), errors="coerce") for k in cols})
     df["code"] = d["code"]
+    df["date"] = d["date"]
     # 還原權值：除權息日之前的價格乘上係數（與網頁 adjustPrices 相同，四捨五入到小數 2 位）
     events = ex_rights.get(d["code"], [])
-    if events and "date" in d:
-        dates = pd.Series(d["date"])
+    if events:
         for ex_date, factor in events:
-            df.loc[dates < ex_date, PRICE_COLS] *= factor
+            df.loc[df["date"] < ex_date, PRICE_COLS] *= factor
         df[PRICE_COLS] = df[PRICE_COLS].round(2)
-    elif events:
-        print(f"[提示] {d['code']} 尚無 date 欄位，未還原權值")
     ma5, ma10, ma20 = (df["close"].rolling(n).mean() for n in (5, 10, 20))
     prev_turnover = df["turnover"].shift(1).rolling(5).mean()
     df["price_ok"] = ma20.notna()
@@ -110,10 +110,11 @@ def load_stock(path, ex_rights):
     return df
 
 
-def summarize(ret):
-    ret = ret.dropna()
-    if ret.empty:
+def summarize(df, ret_col, excess_col, split):
+    df = df[df[ret_col].notna()]
+    if df.empty:
         return None
+    ret = df[ret_col]
     wins, losses = ret[ret > 0], ret[ret <= 0]
     pf = wins.sum() / -losses.sum() if len(losses) and losses.sum() < 0 else math.inf
     return {
@@ -122,6 +123,12 @@ def summarize(ret):
         "avg": round(ret.mean() * 100, 2),
         "median": round(ret.median() * 100, 2),
         "pf": round(pf, 2) if math.isfinite(pf) else None,  # 無虧損時為 None（JSON 不支援 Infinity）
+        "excess": round(df[excess_col].mean() * 100, 2),
+        "halves": [{
+            "count": len(half),
+            "avg": round(half[ret_col].mean() * 100, 2),
+            "excess": round(half[excess_col].mean() * 100, 2),
+        } if len(half) else None for half in (df[df["date"] < split], df[df["date"] >= split])],
     }
 
 
@@ -146,6 +153,14 @@ def main():
     samples = {p: int(all_df[f"{p}_ok"].sum()) for p in PERIODS}
     print(f"個股 {stocks} 檔，" + "、".join(f"{PERIODS[p]} {samples[p]} 個股票日" for p in PERIODS) + "\n")
 
+    splits = {}
+    for p in PERIODS:
+        pool = all_df[all_df[f"{p}_ok"]]
+        dates = sorted(pool["date"].unique())
+        splits[p] = dates[len(dates) // 2]
+        for n in HOLD_DAYS:
+            all_df[f"{p}_excess{n}"] = pool[f"ret{n}"] - pool.groupby("date")[f"ret{n}"].transform("mean")
+
     results = []
     for name, period, desc, cond in STRATEGIES:
         mask = strategy_mask(all_df, period, cond)
@@ -153,15 +168,16 @@ def main():
             "name": name,
             "period": period,
             "desc": desc,
-            "results": {str(n): summarize(all_df.loc[mask, f"ret{n}"]) for n in HOLD_DAYS},
+            "results": {str(n): summarize(all_df[mask], f"ret{n}", f"{period}_excess{n}", splits[period])
+                        for n in HOLD_DAYS},
         })
 
-    labels = {"count": "筆數", "win_rate": "勝率%", "avg": "平均報酬%", "median": "中位數%", "pf": "獲利因子"}
+    labels = {"count": "筆數", "win_rate": "勝率%", "avg": "平均報酬%", "median": "中位數%", "pf": "獲利因子", "excess": "同日對照%"}
     for n in HOLD_DAYS:
         print(f"=== 隔日開盤進場，持有 {n} 日（已扣成本 {COST*100:.3f}%）===")
         rows = {f"{r['name']}（{r['period']}）": r["results"][str(n)]
                 for r in results if r["results"][str(n)]}
-        print(pd.DataFrame(rows).T.rename(columns=labels).to_string())
+        print(pd.DataFrame(rows).T[list(labels)].rename(columns=labels).to_string())
         print()
 
     with open(OUTPUT, "w", encoding="utf-8") as f:
@@ -171,7 +187,7 @@ def main():
             "codes": sorted(all_df["code"].unique()),  # 網頁自訂條件回測用同一批股票
             "hold_days": HOLD_DAYS,
             "cost_pct": round(COST * 100, 3),
-            "periods": [{"key": p, "label": PERIODS[p], "samples": samples[p]} for p in PERIODS],
+            "periods": [{"key": p, "label": PERIODS[p], "samples": samples[p], "split": splits[p]} for p in PERIODS],
             "strategies": results,
         }, f, ensure_ascii=False)
     print(f"已輸出 {OUTPUT}")

@@ -780,7 +780,7 @@
 
         .backtest-table {
             width: 100%;
-            min-width: 680px;
+            min-width: 920px;
             table-layout: fixed;  /* 各區塊表格欄寬一致 */
             border-collapse: collapse;
             font-size: 13px;
@@ -796,7 +796,7 @@
         }
 
         .backtest-table th {
-            width: 88px;
+            width: 80px;
             color: var(--muted);
             font-weight: 500;
         }
@@ -807,6 +807,16 @@
 
         .backtest-table th:nth-child(2) {
             width: auto;
+        }
+
+        .backtest-table th.half {
+            width: 104px;
+        }
+
+        .backtest-table small {
+            display: block;
+            font-size: 11px;
+            color: var(--muted);
         }
 
         .backtest-table th:first-child,
@@ -830,7 +840,8 @@
             background: var(--raised);
         }
 
-        .backtest-table tr.few td {
+        .backtest-table tr.few td,
+        .backtest-table tr:not(.few) td.few {
             opacity: 0.45;
         }
 
@@ -1451,6 +1462,7 @@
                 <p class="backtest-note">
                     訊號在當日收盤後成立，隔日開盤價進場，持有 N 日後以收盤價出場；價格經除權息還原（含股利），報酬已扣手續費與證交稅。
                     籌碼訊號只有逐筆資料期間才有，請與同區塊的「基準」比較。筆數少於 30 的結果參考性低（灰字）。
+                    「同日對照」是訊號報酬減去同一天買進全部股票的平均報酬，接近 0 或為負代表只是跟著行情漲跌；前、後半期依訊號日從期間中點分開，兩段的對照都為正才比較可信。
                     自訂條件連續多天成立時，每天各算一筆；價格為還原價，可能與當時成交價不同；盤中最後一根日 K 還沒收盤，「目前符合」只是暫時結果。
                 </p>
             </div>
