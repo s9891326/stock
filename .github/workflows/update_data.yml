@@ -4,7 +4,7 @@ on:
   # 排程改由外部 cron 服務呼叫 workflow_dispatch（GitHub 內建 schedule 會延遲數小時或跳過）：
   #   盤中：台灣 09:07-13:07 每小時，inputs.mode=today
   #   盤後：台灣 14:15，inputs.mode=full（完整重建並 commit 回 repo 作為隔日基準）
-  #   晚上：台灣 21:30，inputs.mode=chip（只抓法人、融資券、本益比等盤後籌碼，與月營收、財報、股利等基本面並 commit）
+  #   晚上：台灣 21:30，inputs.mode=chip（只抓法人、融資券、本益比等盤後籌碼，與月營收、財報、股利等基本面，更新模擬追蹤並 commit）
   # 改觀測名單（網頁編輯會 commit watchlist.json）後立即以 today 模式更新，新股票會自動回補歷史。
   # 改前端只需重新部署，由 deploy_pages.yml 處理；改程式碼等下次排程生效，不額外花 shioaji 流量。
   push:
@@ -71,6 +71,11 @@ jobs:
     - name: Fetch Market Data
       if: inputs.mode == 'chip'
       run: python fetch_market.py
+
+    - name: Track Signals
+      # 模擬追蹤：抓當天全市場收盤行情並更新 data/track.json
+      if: (!cancelled() && inputs.mode == 'chip')
+      run: python track.py
 
     - name: Fetch Fundamental Data
       # 與籌碼資料來源不同，籌碼失敗時照樣抓

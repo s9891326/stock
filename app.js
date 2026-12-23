@@ -592,6 +592,8 @@ function loadBacktest() {
     const errorEl = document.getElementById('error-msg');
     document.getElementById('title').innerText = '訊號回測';
     document.getElementById('subtitle').innerText = '載入資料中...';
+    // 沒有追蹤檔時不顯示這一區，不影響回測
+    fetch('./data/track.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json().then(renderTrack) : null)).catch(() => {});
     fetch('./data/backtest.json', { cache: 'no-store' })
         .then((r) => {
             if (!r.ok) throw new Error('找不到 data/backtest.json，請先執行 backtest.py。');
@@ -621,6 +623,46 @@ function loadBacktest() {
             errorEl.innerText = `載入失敗：${err.message}`;
             errorEl.style.display = 'block';
         });
+}
+
+// 模擬追蹤（track.py 每晚更新）：固定條件，不受資料範圍、持有天數與自訂條件影響
+function renderTrack(d) {
+    const day = (s) => s.replaceAll('-', '/');
+    const price = (v) => (v == null ? '-' : v.toFixed(2));
+    const pct = (v) => (v == null ? '-' : btPct(v));
+    const summary = (label, r) => `<tr style="cursor:default"><td><b>${label}</b></td><td>${r.count}</td><td>${r.count ? `${r.win_rate.toFixed(1)}%` : '-'}</td><td>${pct(r.avg)}</td><td>${pct(r.excess)}</td></tr>`;
+    const stats = (trades) => {
+        const avg = (key) => (trades.length ? trades.reduce((s, t) => s + t[key], 0) / trades.length : null);
+        return { count: trades.length, win_rate: trades.filter((t) => t.ret > 0).length / trades.length * 100, avg: avg('ret'), excess: avg('excess') };
+    };
+    const el = document.getElementById('backtest-track');
+    el.innerHTML = `
+        <h2>模擬追蹤<span>${day(d.start)} 起，資料到 ${day(d.through)}</span></h2>
+        <p class="backtest-note">${d.desc}；${d.stocks} 檔，持有 ${d.hold} 日。</p>
+        <div class="backtest-table-wrap">
+            <table class="list-table">
+                <thead><tr><th></th><th>筆數</th><th>勝率</th><th>平均報酬</th><th>同日對照</th></tr></thead>
+                <tbody>
+                    ${summary('已到期', stats(d.trades.filter((t) => t.done)))}
+                    ${summary('進行中', stats(d.trades.filter((t) => !t.done && t.ret != null)))}
+                    ${summary('過去回測', d.backtest)}
+                </tbody>
+            </table>
+        </div>
+        ${d.trades.length ? `
+        <div class="backtest-signals">
+            <table class="list-table">
+                <thead><tr><th>股票</th><th>訊號日</th><th>進場價</th><th>現價 / 出場價</th><th>報酬</th><th>同日對照</th><th>進度</th></tr></thead>
+                <tbody>${[...d.trades].reverse().map((t) => `
+                    <tr style="cursor:default">
+                        <td><b>${t.code}</b> <span>${t.name}</span></td>
+                        <td>${t.date}</td><td>${price(t.entry)}</td><td>${price(t.last)}</td>
+                        <td>${pct(t.ret)}</td><td>${pct(t.excess)}</td>
+                        <td>${t.done ? `已到期 ${t.last_date}` : t.held ? `第 ${t.held} / ${d.hold} 日` : '隔日開盤進場'}</td>
+                    </tr>`).join('')}</tbody>
+            </table>
+        </div>` : '<p class="backtest-note">開始追蹤後還沒有符合條件的股票。</p>'}`;
+    el.hidden = false;
 }
 
 function loadBacktestLong() {

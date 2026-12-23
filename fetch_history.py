@@ -96,18 +96,21 @@ def roc_date(text):
     return f"{int(digits[:-4]) + 1911}-{digits[-4:-2]}-{digits[-2:]}"
 
 
-def fetch_factors(end):
+def fetch_factors(end, start=START):
     """{代號: {生效日: 還原係數}}，係數 = 參考價 ÷ 前收盤價。各表前五欄順序相同：日期、代號、名稱、前收盤價、參考價。"""
     tables = []
-    for year in range(START.year, end.year + 1):  # 除權息筆數多，逐年抓
-        a, b = datetime.date(year, 1, 1), min(datetime.date(year, 12, 31), end)
+    for year in range(start.year, end.year + 1):  # 除權息筆數多，逐年抓
+        a, b = max(datetime.date(year, 1, 1), start), min(datetime.date(year, 12, 31), end)
         tables += [(TWSE + "exRight/TWT49U", a, b), (TPEX + "bulletin/exDailyQ", a, b)]
-    tables += [(url, START, end) for url in (
+    tables += [(url, start, end) for url in (
         TWSE + "reducation/TWTAUU", TWSE + "change/TWTB8U", TPEX + "bulletin/revivt", TPEX + "bulletin/pvChgRslt")]
     factors = {}
     for url, a, b in tables:
         fmt = "%Y%m%d" if url.startswith(TWSE) else "%Y/%m/%d"
         d = get_json(url, {"startDate": a.strftime(fmt), "endDate": b.strftime(fmt), "response": "json"}, REQUEST_INTERVAL)
+        if url.startswith(TWSE) and d["stat"] != "OK":  # 期間內沒有資料時沒有 data 欄位
+            check("沒有符合條件的資料" in d["stat"], url)
+            continue
         for r in d["data"] if url.startswith(TWSE) else d["tables"][0]["data"]:
             before, ref = num(r[3]), num(r[4])
             if before and ref:

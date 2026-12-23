@@ -101,9 +101,8 @@ def load_stock(path, ex_rights):
     return add_signals(df)
 
 
-def load_history():
-    with open(HISTORY, encoding="utf-8") as f:
-        d = json.load(f)
+def history_frames(d):
+    """data/history.json 的內容轉成每檔一個 DataFrame；track.py 也使用。"""
     frames = []
     for s in d["stocks"]:
         df = pd.DataFrame({k: s[k] for k in PRICE_COLS}, dtype=float)
@@ -171,7 +170,11 @@ def load_watched():
 
 def main():
     long = "--long" in sys.argv
-    frames = load_history() if long else load_watched()
+    if long:
+        with open(HISTORY, encoding="utf-8") as f:
+            frames = history_frames(json.load(f))
+    else:
+        frames = load_watched()
     periods = ["price"] if long else list(PERIODS)  # 長期資料沒有大戶欄位
     output = OUTPUT_LONG if long else OUTPUT
     all_df = pd.concat([df[df["price_ok"]] for df in frames], ignore_index=True)

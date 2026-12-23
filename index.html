@@ -922,6 +922,18 @@
             cursor: default;
         }
 
+        #backtest-track .backtest-table-wrap .list-table {
+            min-width: 0;  /* 摘要只有 5 欄，手機不需橫向捲動 */
+        }
+
+        #backtest-track .backtest-table-wrap :is(th, td) {
+            padding-inline: 8px;
+        }
+
+        #backtest-track .backtest-signals {
+            margin-top: 16px;
+        }
+
         .backtest-note {
             margin: 0;
             font-size: 12px;
@@ -1449,6 +1461,7 @@
             </div>
             <div id="notes-view" class="notes-view" hidden></div>
             <div id="backtest-view" class="backtest-view" hidden>
+                <section id="backtest-track" class="backtest-section" hidden></section>
                 <div class="indicator-group">
                     <span class="indicator-label">資料範圍</span>
                     <div class="sub-toggle" id="scope-toggle" aria-label="切換回測資料範圍">
@@ -1471,6 +1484,7 @@
                     籌碼訊號只有逐筆資料期間才有，請與同區塊的「基準」比較。筆數少於 30 的結果參考性低（灰字）。
                     「同日對照」是訊號報酬減去同一天買進全部股票的平均報酬，接近 0 或為負代表只是跟著行情漲跌；前、後半期依訊號日從期間中點分開，兩段的對照都為正才比較可信。
                     「長期 200 檔」是 2022 年起、以 2021 年第四季成交額選出的前 200 大個股（含之後下市的），只有價量資料，不會每天更新；「追蹤股」是目前觀察的股票，報酬會偏樂觀。
+                    「模擬追蹤」固定一組條件，每晚 21:30 記錄長期 200 檔中符合的股票，用之後的真實行情驗證；價格為實際成交價，報酬含股利並已扣成本，不會下單。
                     自訂條件連續多天成立時，每天各算一筆；價格為還原價，可能與當時成交價不同；盤中最後一根日 K 還沒收盤，「目前符合」只是暫時結果。
                 </p>
             </div>
