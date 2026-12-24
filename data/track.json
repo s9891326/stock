@@ -1,1 +1,1 @@
-{"updated_at": "12/23 21:33", "start": "2026-12-22", "through": "2026-12-23", "hold": 20, "desc": "收盤 > MA5、收盤 > MA10、RSI 6 日 > 80、KD 當天黃金交叉", "stocks": 200, "backtest": {"count": 793, "win_rate": 46.8, "avg": 2.11, "excess": 1.86}, "trades": []}
+{"updated_at": "12/24 21:33", "start": "2026-12-22", "through": "2026-12-24", "hold": 20, "desc": "收盤 > MA5、收盤 > MA10、RSI 6 日 > 80、KD 當天黃金交叉", "stocks": 200, "backtest": {"count": 793, "win_rate": 46.8, "avg": 2.11, "excess": 1.86}, "trades": []}
