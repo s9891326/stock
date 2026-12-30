@@ -5,6 +5,7 @@
 - 歷史日 K 用 data/history.json，之後每個交易日的收盤行情存成 data/track/{日期}.json（未還原，欄位見 quote_row）。
 - 訊號記下後就不再增刪（除權息還原會微調舊價格，重算可能讓臨界的訊號改變），只更新報酬。
 - 還沒到期的以最新收盤價估算報酬，對照組也算到同一天。
+- 同一批訊號另外記錄「停損 10%、最長 20 日」的結果（stop_ 開頭的欄位，規則同 backtest_exit.py），status 供網頁的每日清單分類。
 - 由 chip 排程（21:30）執行，漏跑的日期下次會補；結果輸出 data/track.json，供網頁「回測」分頁使用。
 """
 import datetime
@@ -20,9 +21,11 @@ from fetch_history import fetch_factors, fetch_tpex, fetch_twse
 
 TRACK_START = "2026-12-22"  # 第一個訊號日；條件在這天的行情出現前就已選定
 HOLD = 20
+STOP_PCT = 10  # 收盤跌破進場價的幅度，隔日開盤賣出
 DESC = "收盤 > MA5、收盤 > MA10、RSI 6 日 > 80、KD 當天黃金交叉"
 # 同一組條件的長期回測結果（2022-02-08 ~ 2026-12-21，持有 20 日），供網頁對照
 BACKTEST = {"count": 793, "win_rate": 46.8, "avg": 2.11, "excess": 1.86}
+BACKTEST_STOP = {"count": 793, "win_rate": 43.4, "avg": 1.96, "excess": 2.03}
 BARS_DIR = "data/track"
 OUTPUT = "data/track.json"
 EPS = 1e-6  # 與網頁 btGt 相同
@@ -104,6 +107,20 @@ def rule(df):
             & above & (above.shift(1) == False))  # noqa: E712
 
 
+def stop_exit(df, i):
+    """第 i 根的訊號依停損出場：(觸發那根, 賣出那根)，還沒發生的為 None。"""
+    o, h, l, c = (df[k].tolist() for k in PRICE_COLS)
+    last = min(i + HOLD, len(df) - 1)
+    for j in range(i + 1, min(i + HOLD, len(df))):
+        if c[j] <= o[i + 1] * (1 - STOP_PCT / 100):
+            for x in range(j + 1, last + 1):
+                locked = h[x] == l[x] and c[x] < c[x - 1] * 0.91  # 跌停鎖死賣不掉，順延
+                if x == i + HOLD or not locked:
+                    return j, x
+            return j, None
+    return None, None
+
+
 def build_trades(frames, days, start, old, through):
     """start 起的訊號；through（含）以前的沿用 old 的 {(日期, 代號)}，之後的才用條件判斷。"""
     trades, returns = [], {}
@@ -118,18 +135,32 @@ def build_trades(frames, days, start, old, through):
             if not ((dates[i], code) in old if dates[i] <= through else signal[i]):
                 continue
             raw = lambda j, col: days[dates[j]][code][col]  # 顯示用的實際成交價（未還原）
+            trigger, sold = stop_exit(df, i)
+            status = ("entry" if not held else "closed" if sold or held == HOLD else "stop" if trigger
+                      else "due" if held == HOLD - 1 else "hold")
             trades.append({
                 "code": code, "name": raw(i, 1), "date": dates[i], "held": held, "done": held == HOLD,
                 "entry_date": dates[i + 1] if held else None, "entry": raw(i + 1, 2) if held else None,
                 "last_date": dates[i + held] if held else None, "last": raw(i + held, 5) if held else None,
                 "ret": ret,
+                "status": status,
+                # 以最新價格為準的停損價：進場後除權息會跟著下修
+                "stop": round(df["open"][i + 1] * (1 - STOP_PCT / 100), 2) if held else None,
+                "stop_date": dates[sold] if sold else None,
+                "stop_ret": df["open"][sold] / df["open"][i + 1] - 1 - COST if sold else ret,
             })
+    opens = [df.set_index("date")["open"] for df in frames]
     for t in trades:
         ret = t["ret"]
         if ret is not None:
             day = returns[t["date"]]
             t["ret"] = round(ret * 100, 2)
             t["excess"] = round((ret - sum(day) / len(day)) * 100, 2)
+            if t["stop_date"]:  # 對照組也在同一天開盤賣出
+                day = [s[t["stop_date"]] / s[t["entry_date"]] - 1 - COST for s in opens
+                       if t["stop_date"] in s.index and t["entry_date"] in s.index]
+            t["stop_excess"] = round((t["stop_ret"] - sum(day) / len(day)) * 100, 2)
+            t["stop_ret"] = round(t["stop_ret"] * 100, 2)
     return sorted(trades, key=lambda t: (t["date"], t["code"]))
 
 
@@ -162,7 +193,7 @@ def main():
         json.dump({
             "updated_at": datetime.datetime.now(TW_TZ).strftime("%m/%d %H:%M"),
             "start": TRACK_START, "through": max(days), "hold": HOLD, "desc": DESC, "stocks": len(codes),
-            "backtest": BACKTEST, "trades": trades,
+            "backtest": BACKTEST, "stop_pct": STOP_PCT, "backtest_stop": BACKTEST_STOP, "trades": trades,
         }, f, ensure_ascii=False)
     print(f"[成功] 模擬追蹤到 {max(days)}：{len(trades)} 筆，已到期 {sum(t['done'] for t in trades)} 筆")
 

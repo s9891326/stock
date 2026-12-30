@@ -625,6 +625,29 @@ function loadBacktest() {
         });
 }
 
+// 每日清單：模擬追蹤中還沒出場的訊號，依停損與最長持有日數分組（status 由 track.py 判斷）
+function dailyListHtml(d) {
+    const price = (v) => (v == null ? '-' : v.toFixed(2));
+    const group = (label, status) => {
+        const rows = d.trades.filter((t) => t.status === status);
+        return `<tr style="cursor:default"><th colspan="5">${label}（${rows.length}）</th></tr>` + rows.map((t) => `
+            <tr style="cursor:default">
+                <td><b>${t.code}</b> <span>${t.name}</span></td>
+                <td>${price(t.last)}</td><td>${price(t.stop)}</td>
+                <td>${t.ret == null ? '-' : btPct(t.ret)}</td><td>${t.held} / ${d.hold}</td>
+            </tr>`).join('');
+    };
+    return `
+        <h2>每日清單<span>${d.through.replaceAll('-', '/')} 收盤後</span></h2>
+        <p class="backtest-note">依固定條件模擬，不是投資建議。停損價為進場價 −${d.stop_pct}%，與報酬都已計入除權息；漲停可能買不到、跳空可能賣在停損價以下。</p>
+        <div class="backtest-table-wrap" id="daily-list">
+            <table class="list-table">
+                <thead><tr><th>股票</th><th>現價</th><th>停損價</th><th>報酬</th><th>天數</th></tr></thead>
+                <tbody>${group('觸發停損：隔日開盤賣出', 'stop')}${group('即將到期：隔日收盤賣出', 'due')}${group('符合條件：隔日開盤進場', 'entry')}${group('續抱', 'hold')}</tbody>
+            </table>
+        </div>`;
+}
+
 // 模擬追蹤（track.py 每晚更新）：固定條件，不受資料範圍、持有天數與自訂條件影響
 function renderTrack(d) {
     const day = (s) => s.replaceAll('-', '/');
@@ -635,30 +658,37 @@ function renderTrack(d) {
         const avg = (key) => (trades.length ? trades.reduce((s, t) => s + t[key], 0) / trades.length : null);
         return { count: trades.length, win_rate: trades.filter((t) => t.ret > 0).length / trades.length * 100, avg: avg('ret'), excess: avg('excess') };
     };
+    const pick = (trades) => trades.map((t) => ({ ret: t.stop_ret, excess: t.stop_excess }));
+    const done = d.trades.filter((t) => t.done);
+    const hasStop = d.stop_pct != null;  // 舊版 track.json 沒有停損欄位
     const el = document.getElementById('backtest-track');
     el.innerHTML = `
+        ${hasStop ? dailyListHtml(d) : ''}
         <h2>模擬追蹤<span>${day(d.start)} 起，資料到 ${day(d.through)}</span></h2>
         <p class="backtest-note">${d.desc}；${d.stocks} 檔，持有 ${d.hold} 日。</p>
         <div class="backtest-table-wrap">
             <table class="list-table">
                 <thead><tr><th></th><th>筆數</th><th>勝率</th><th>平均報酬</th><th>同日對照</th></tr></thead>
                 <tbody>
-                    ${summary('已到期', stats(d.trades.filter((t) => t.done)))}
+                    ${summary('已到期', stats(done))}
+                    ${hasStop ? summary(`└ 停損 ${d.stop_pct}%`, stats(pick(done))) : ''}
                     ${summary('進行中', stats(d.trades.filter((t) => !t.done && t.ret != null)))}
                     ${summary('過去回測', d.backtest)}
+                    ${hasStop ? summary(`└ 停損 ${d.stop_pct}%`, d.backtest_stop) : ''}
                 </tbody>
             </table>
         </div>
         ${d.trades.length ? `
         <div class="backtest-signals">
             <table class="list-table">
-                <thead><tr><th>股票</th><th>訊號日</th><th>進場價</th><th>現價 / 出場價</th><th>報酬</th><th>同日對照</th><th>進度</th></tr></thead>
+                <thead><tr><th>股票</th><th>訊號日</th><th>進場價</th><th>現價 / 出場價</th><th>報酬</th><th>同日對照</th><th>進度</th>${hasStop ? `<th>停損 ${d.stop_pct}%</th>` : ''}</tr></thead>
                 <tbody>${[...d.trades].reverse().map((t) => `
                     <tr style="cursor:default">
                         <td><b>${t.code}</b> <span>${t.name}</span></td>
                         <td>${t.date}</td><td>${price(t.entry)}</td><td>${price(t.last)}</td>
                         <td>${pct(t.ret)}</td><td>${pct(t.excess)}</td>
                         <td>${t.done ? `已到期 ${t.last_date}` : t.held ? `第 ${t.held} / ${d.hold} 日` : '隔日開盤進場'}</td>
+                        ${hasStop ? `<td>${t.stop_date ? `${pct(t.stop_ret)}（${t.stop_date.slice(5)} 賣出）` : t.done ? '未觸發' : '-'}</td>` : ''}
                     </tr>`).join('')}</tbody>
             </table>
         </div>` : '<p class="backtest-note">開始追蹤後還沒有符合條件的股票。</p>'}`;
