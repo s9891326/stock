@@ -954,6 +954,29 @@
             display: none;
         }
 
+        .notes-ranking summary {
+            padding: 8px 0;
+            font-size: 13px;
+            color: var(--text-2);
+            cursor: pointer;
+        }
+
+        .notes-ranking .list-table {
+            min-width: 0;  /* 只有 6 欄，手機不需橫向捲動 */
+        }
+
+        .notes-ranking .list-table :is(th, td) {
+            padding-inline: 6px;
+        }
+
+        .notes-ranking .list-table td:first-child {
+            white-space: normal;
+        }
+
+        .notes-ranking .list-table th {
+            cursor: default;
+        }
+
         .notes-view h2 {
             margin: 18px 0 8px;
             font-size: 14px;

@@ -1,6 +1,7 @@
 """把日報、週報裡提到「觀測名單內個股」的內容整理成 data/notes/{代號}.json，供網頁「報告」分頁顯示。
 
 只輸出摘要（日報個股表的列、週報個股彙整表的列），不含逐字稿與整份報告。
+另外輸出 data/notes/ranking.json：全部上市櫃股票在日報被提到的集數排行（不限觀測名單）。
 用法：python video_notes/build_notes.py [--push]
   --push：只 commit 並 push data/notes（公開 repo，push 會觸發 Pages 重新部署）
 """
@@ -137,6 +138,42 @@ def build():
     return {c: n for c, n in notes.items() if n["mentions"] or n["weekly"]}
 
 
+def ranking():
+    """各股票在日報「個股」表出現的集數（同一集多列只算一集），只留提到 2 集以上的。"""
+    names = json.loads((ROOT / "data" / "all_stocks.json").read_text(encoding="utf-8"))
+    names = {c: n.replace("*", "") for c, n in names.items()}
+    # 日報常省略 -KY、投控；簡稱與別檔正式名稱相同時以正式名稱為準
+    keys = {re.sub("-KY$|投控$", "", n): c for c, n in names.items()} | {n: c for c, n in names.items()}
+    # 長的名稱先比對，「南亞科」才不會算成「南亞」；前面接中文字的不算（「散熱材料」不是「材料」）
+    pattern = re.compile(r"(?<![\u4e00-\u9fff])(%s)(?!族群)([？?]?)|(?<!\d)(\d{4,6}[A-Z]?)(?!\d)"
+                         % "|".join(map(re.escape, sorted(keys, key=len, reverse=True))))
+    stocks, dates = {}, []
+    for path in sorted((HERE / "summaries").glob("*.md")):
+        if "範例" in path.name:
+            continue
+        dates.append(path.name[:10])
+        header, rows = section_table(path.read_text(encoding="utf-8"), "個股")
+        episode = {}  # 代號 -> (這集的傾向, 每一列的名稱是否存疑)
+        for row in rows:
+            stance = next((s for s in STANCES if s in col(header, row, "傾向")), "其他")
+            for name, doubt, code in pattern.findall(NOTE.sub("", row[0])):
+                code = code or keys[name]
+                if code in names:
+                    stances, doubts = episode.setdefault(code, (set(), []))
+                    stances.add(stance)
+                    doubts.append(bool(doubt))
+        for code, (stances, doubts) in episode.items():
+            s = stocks.setdefault(code, {"code": code, "name": names[code], "episodes": 0, "uncertain": 0, "stances": {}})
+            s["episodes"] += 1
+            s["uncertain"] += all(doubts)
+            s["last"] = dates[-1]
+            for k in stances:
+                s["stances"][k] = s["stances"].get(k, 0) + 1
+    top = sorted((s for s in stocks.values() if s["episodes"] >= 2), key=lambda s: s["code"])
+    top.sort(key=lambda s: (s["episodes"], s["last"]), reverse=True)
+    return {"from": min(dates, default=""), "to": max(dates, default=""), "episodes": len(dates), "stocks": top}
+
+
 def write(notes):
     OUT.mkdir(parents=True, exist_ok=True)
     for old in OUT.glob("*.json"):
@@ -147,6 +184,8 @@ def write(notes):
         n["updated"] = n["mentions"][0]["date"] if n["mentions"] else n["weekly"][0]["period"][-10:]
         (OUT / f"{code}.json").write_text(
             json.dumps(n, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    (OUT / "ranking.json").write_text(
+        json.dumps(ranking(), ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"寫入 {len(notes)} 檔：{', '.join(notes) or '（無）'}")
 
 

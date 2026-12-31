@@ -1369,12 +1369,46 @@ function loadNotes() {
     document.getElementById('subtitle').innerText = '載入資料中...';
     renderExtLinks(code);
     view.replaceChildren();
-    fetch(`./data/notes/${code}.json`, { cache: 'no-store' })
+    const load = (name) => fetch(`./data/notes/${name}.json`, { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null)
-        .then((d) => {
-            if (code === currentStockCode && currentView === 'notes') renderNotes(view, d);
+        .catch(() => null);
+    Promise.all([load(code), load('ranking')]).then(([d, ranking]) => {
+        if (code !== currentStockCode || currentView !== 'notes') return;
+        view.replaceChildren();
+        if (ranking && ranking.stocks.length) renderNotesRanking(view, ranking);
+        renderNotes(view, d);
+    });
+}
+
+// 提及排行：全部上市櫃股票在日報被提到的集數；觀測名單內的可點，切到那檔的報告
+function renderNotesRanking(view, r) {
+    const day = (s) => s.slice(5).replace('-', '/');
+    const box = document.createElement('details');
+    box.className = 'notes-ranking';
+    box.innerHTML = `
+        <summary><b>提及排行</b> ${r.stocks.slice(0, 5).map((s) => `${s.name} ${s.episodes}`).join('、')}…</summary>
+        <p class="backtest-note">${day(r.from)}～${day(r.to)} 共 ${r.episodes} 集日報，列出提到 2 集以上的台股；同一集只算一次，「存疑」是名稱可能聽錯的集數。提到多不代表看好，傾向是講者當時的說法。</p>
+        <div class="backtest-table-wrap">
+            <table class="list-table">
+                <thead><tr><th>股票</th><th>集數</th><th>偏多</th><th>偏空</th><th>其他</th><th>最近</th></tr></thead>
+                <tbody>${r.stocks.map((s) => {
+                    const { 偏多: up = 0, 偏空: down = 0, ...rest } = s.stances;
+                    const other = Object.values(rest).reduce((a, b) => a + b, 0);
+                    return `
+                    <tr ${STOCK_NAMES[s.code] ? `data-code="${s.code}"` : 'style="cursor:default"'}>
+                        <td><b>${s.code}</b> <span>${s.name}${s.uncertain ? `（存疑&nbsp;${s.uncertain}）` : ''}</span></td>
+                        <td>${s.episodes}</td><td>${up || '-'}</td><td>${down || '-'}</td><td>${other || '-'}</td><td>${day(s.last)}</td>
+                    </tr>`;
+                }).join('')}</tbody>
+            </table>
+        </div>`;
+    box.querySelectorAll('tr[data-code]').forEach((tr) => {
+        tr.addEventListener('click', () => {
+            box.open = false;
+            switchStock(tr.dataset.code);
         });
+    });
+    view.append(box);
 }
 
 function renderNotes(view, d) {
